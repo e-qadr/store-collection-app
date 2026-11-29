@@ -199,6 +199,7 @@ app.get("/health", (_request, response) => {
   response.status(firebaseConfigurationError ? 500 : 200).json({
     status: firebaseConfigurationError ? "configuration_error" : "ok",
     firebaseReady: !firebaseConfigurationError,
+    purchaseSalePricesVersion: 1,
     configurationError: firebaseConfigurationError ?? null,
     workerRunning,
     pollIntervalMs,
