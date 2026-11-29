@@ -10,6 +10,7 @@ class PurchaseItemEditorResult {
   final bool isUnmatched;
   final double quantity;
   final double? provisionalPrice;
+  final double? salePrice;
   final String materialName;
   final String groupText;
   final String unitText;
@@ -20,6 +21,7 @@ class PurchaseItemEditorResult {
   const PurchaseItemEditorResult.catalog({
     required this.quantity,
     this.provisionalPrice,
+    this.salePrice,
     this.catalogUnitId,
     this.lineNotes = '',
   }) : isUnmatched = false,
@@ -35,6 +37,7 @@ class PurchaseItemEditorResult {
     this.proposedUnits = const [],
     required this.quantity,
     this.provisionalPrice,
+    this.salePrice,
     this.lineNotes = '',
   }) : isUnmatched = true,
        catalogUnitId = null;
@@ -47,6 +50,7 @@ class PurchaseItemEditorDialog extends StatefulWidget {
   final String? initialCatalogUnitId;
   final double initialQuantity;
   final double? initialProvisionalPrice;
+  final double? initialSalePrice;
   final String initialMaterialName;
   final String initialGroupText;
   final String initialUnitText;
@@ -56,6 +60,7 @@ class PurchaseItemEditorDialog extends StatefulWidget {
   final String initialLineNotes;
   final String? priceHelperText;
   final bool showPricing;
+  final bool showSalePrice;
   final String confirmLabel;
 
   const PurchaseItemEditorDialog.catalog({
@@ -66,9 +71,11 @@ class PurchaseItemEditorDialog extends StatefulWidget {
     this.initialCatalogUnitId,
     this.initialQuantity = 1,
     this.initialProvisionalPrice,
+    this.initialSalePrice,
     this.initialLineNotes = '',
     this.priceHelperText,
     this.showPricing = true,
+    this.showSalePrice = false,
     this.confirmLabel = 'حفظ',
   }) : isUnmatched = false,
        title = '$productName — $unitValue',
@@ -89,9 +96,11 @@ class PurchaseItemEditorDialog extends StatefulWidget {
     this.onCreateGroup,
     this.initialQuantity = 1,
     this.initialProvisionalPrice,
+    this.initialSalePrice,
     this.initialLineNotes = '',
     this.priceHelperText,
     this.showPricing = true,
+    this.showSalePrice = false,
     this.confirmLabel = 'حفظ',
   }) : isUnmatched = true,
        title = 'مادة غير موجودة في الكتالوج',
@@ -109,6 +118,7 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
   late final TextEditingController _unitController;
   late final TextEditingController _quantityController;
   late final TextEditingController _provisionalPriceController;
+  late final TextEditingController _salePriceController;
   late final TextEditingController _notesController;
   String? _catalogUnitId;
   String? _validationError;
@@ -149,6 +159,11 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
           ? ''
           : _number(widget.initialProvisionalPrice!),
     );
+    _salePriceController = TextEditingController(
+      text: widget.initialSalePrice == null
+          ? ''
+          : _number(widget.initialSalePrice!),
+    );
     _notesController = TextEditingController(text: widget.initialLineNotes);
     _catalogUnitId =
         widget.initialCatalogUnitId ??
@@ -167,6 +182,7 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
     }
     _quantityController.dispose();
     _provisionalPriceController.dispose();
+    _salePriceController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -175,6 +191,8 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
     final quantity = double.tryParse(_quantityController.text.trim());
     final priceText = _provisionalPriceController.text.trim();
     final price = priceText.isEmpty ? null : double.tryParse(priceText);
+    final saleText = _salePriceController.text.trim();
+    final salePrice = saleText.isEmpty ? null : double.tryParse(saleText);
     final materialName = _nameController.text.trim();
     final proposedUnits = widget.isUnmatched
         ? _proposedUnits
@@ -188,9 +206,18 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
         widget.isUnmatched ||
         widget.catalogUnits.isEmpty ||
         widget.catalogUnits.any((unit) => unit.id == _catalogUnitId);
+    if ((priceText.isNotEmpty &&
+            (price == null || !price.isFinite || price < 0)) ||
+        (saleText.isNotEmpty &&
+            (salePrice == null || !salePrice.isFinite || salePrice < 0))) {
+      setState(
+        () => _validationError = 'أدخل سعر شراء وبيع صحيحًا أو اتركهما فارغين.',
+      );
+      return;
+    }
     if (quantity == null ||
         quantity <= 0 ||
-        (price != null && price < 0) ||
+        !quantity.isFinite ||
         !validCatalogUnit ||
         (widget.isUnmatched && (materialName.isEmpty || unitText.isEmpty))) {
       setState(() {
@@ -234,11 +261,13 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
                 .toList(growable: false),
             quantity: quantity,
             provisionalPrice: price,
+            salePrice: salePrice,
             lineNotes: _notesController.text.trim(),
           )
         : PurchaseItemEditorResult.catalog(
             quantity: quantity,
             provisionalPrice: price,
+            salePrice: salePrice,
             catalogUnitId: _catalogUnitId,
             lineNotes: _notesController.text.trim(),
           );
@@ -477,7 +506,13 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
                         .toList(growable: false),
                     onChanged: widget.catalogUnits.length == 1
                         ? null
-                        : (value) => setState(() => _catalogUnitId = value),
+                        : (value) => setState(() {
+                            if (value != _catalogUnitId) {
+                              _provisionalPriceController.clear();
+                              _salePriceController.clear();
+                            }
+                            _catalogUnitId = value;
+                          }),
                   ),
                   const SizedBox(height: 10),
                 ],
@@ -498,11 +533,24 @@ class _PurchaseItemEditorDialogState extends State<PurchaseItemEditorDialog> {
                       decimal: true,
                     ),
                     decoration: InputDecoration(
-                      labelText: 'سعر الوحدة (اختياري وسري)',
+                      labelText: 'سعر الشراء للوحدة (اختياري وسري)',
                       helperText: widget.priceHelperText,
                     ),
                   ),
                   const SizedBox(height: 10),
+                  if (widget.showSalePrice)
+                    TextField(
+                      key: const Key('purchase-item-sale-price'),
+                      controller: _salePriceController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'سعر البيع للوحدة (اختياري)',
+                        helperText: 'يحفظ في الفاتورة فقط ولا يغير سعر المادة.',
+                      ),
+                    ),
+                  if (widget.showSalePrice) const SizedBox(height: 10),
                 ],
                 TextField(
                   key: const Key('purchase-item-notes'),

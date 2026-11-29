@@ -492,7 +492,7 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
                       decimal: true,
                     ),
                     decoration: const InputDecoration(
-                      labelText: 'سعر الوحدة (سري)',
+                      labelText: 'سعر الشراء (سري)',
                       isDense: true,
                     ),
                     onChanged: (value) {
@@ -525,6 +525,44 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            TextFormField(
+              key: Key(
+                'purchase-item-sale-price-$index-$_currency-${item.unit}',
+              ),
+              initialValue: item.salePrice == null
+                  ? ''
+                  : _money(item.salePrice!),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'سعر البيع للوحدة (اختياري)',
+                helperText: 'يحفظ في الفاتورة فقط.',
+                isDense: true,
+              ),
+              validator: (value) {
+                final text = (value ?? '').trim();
+                if (text.isEmpty) return null;
+                final price = double.tryParse(text);
+                return price == null || !price.isFinite || price < 0
+                    ? 'أدخل سعر بيع صحيحًا.'
+                    : null;
+              },
+              onChanged: (value) {
+                final text = value.trim();
+                final price = double.tryParse(text);
+                if (text.isEmpty ||
+                    (price != null && price.isFinite && price >= 0)) {
+                  setState(
+                    () => _items[index] = _items[index].copyWith(
+                      salePrice: price,
+                      clearSalePrice: text.isEmpty,
+                    ),
+                  );
+                }
+              },
+            ),
             if (item.lineNotes.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -544,7 +582,13 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
         decoration: const InputDecoration(labelText: 'الوحدة', isDense: true),
         onChanged: (value) {
           if (value.trim().isNotEmpty) {
-            setState(() => _items[index] = item.copyWith(unit: value.trim()));
+            setState(
+              () => _items[index] = item.copyWith(
+                unit: value.trim(),
+                clearPrice: true,
+                clearSalePrice: true,
+              ),
+            );
           }
         },
       );
@@ -633,7 +677,10 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
       _currency = value;
       // Never reuse a price entered for another currency without conversion.
       for (var index = 0; index < _items.length; index++) {
-        _items[index] = _items[index].copyWith(clearPrice: true);
+        _items[index] = _items[index].copyWith(
+          clearPrice: true,
+          clearSalePrice: true,
+        );
       }
     });
   }
@@ -738,6 +785,7 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
         catalogUnits: selection.product.units,
         initialCatalogUnitId: selection.unit.id,
         initialProvisionalPrice: latest?.price,
+        showSalePrice: true,
         priceHelperText: priceHelperText,
         confirmLabel: 'إضافة',
       ),
@@ -754,6 +802,7 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
           unit: unit,
           quantity: draft.quantity,
           provisionalPrice: draft.provisionalPrice,
+          salePrice: draft.salePrice,
           lineNotes: draft.lineNotes,
         ),
       );
@@ -824,6 +873,7 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
       context: context,
       builder: (_) => PurchaseItemEditorDialog.unmatched(
         confirmLabel: 'إضافة',
+        showSalePrice: true,
         groupSuggestions: groups,
         onCreateGroup: _createInvoiceGroup,
       ),
@@ -838,6 +888,7 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
           proposedUnits: draft.proposedUnits,
           quantity: draft.quantity,
           provisionalPrice: draft.provisionalPrice,
+          salePrice: draft.salePrice,
           lineNotes: draft.lineNotes,
         ),
       );
@@ -860,6 +911,8 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
           initialCatalogUnitId: item.catalogUnit!.id,
           initialQuantity: item.quantity,
           initialProvisionalPrice: item.provisionalPrice ?? latest?.price,
+          initialSalePrice: item.salePrice,
+          showSalePrice: true,
           initialLineNotes: item.lineNotes,
           priceHelperText: priceHelperText,
         ),
@@ -874,6 +927,8 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
           catalogUnit: unit,
           quantity: result.quantity,
           provisionalPrice: result.provisionalPrice,
+          salePrice: result.salePrice,
+          clearSalePrice: result.salePrice == null,
           lineNotes: result.lineNotes,
         );
       });
@@ -892,6 +947,8 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
         initialProposedUnits: item.proposedUnits,
         initialQuantity: item.quantity,
         initialProvisionalPrice: item.provisionalPrice,
+        initialSalePrice: item.salePrice,
+        showSalePrice: true,
         initialLineNotes: item.lineNotes,
         groupSuggestions: groups,
         onCreateGroup: _createInvoiceGroup,
@@ -906,6 +963,7 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
         proposedUnits: result.proposedUnits,
         quantity: result.quantity,
         provisionalPrice: result.provisionalPrice,
+        salePrice: result.salePrice,
         lineNotes: result.lineNotes,
       );
     });
@@ -935,7 +993,11 @@ class _NewPurchaseInvoiceScreenState extends State<NewPurchaseInvoiceScreen> {
     CatalogUnit unit,
   ) async {
     setState(
-      () => _items[index] = item.copyWith(catalogUnit: unit, clearPrice: true),
+      () => _items[index] = item.copyWith(
+        catalogUnit: unit,
+        clearPrice: true,
+        clearSalePrice: true,
+      ),
     );
     final latest = await _latestPrice(item.product!, unit);
     if (!mounted || latest == null || index >= _items.length) return;
@@ -998,6 +1060,7 @@ class _PurchaseDraftItem {
   final List<CatalogUnit> proposedUnits;
   final double quantity;
   final double? provisionalPrice;
+  final double? salePrice;
   final String lineNotes;
 
   _PurchaseDraftItem.catalog({
@@ -1005,6 +1068,7 @@ class _PurchaseDraftItem {
     required CatalogUnit unit,
     required this.quantity,
     this.provisionalPrice,
+    this.salePrice,
     this.lineNotes = '',
   }) : product = product,
        catalogUnit = unit,
@@ -1020,6 +1084,7 @@ class _PurchaseDraftItem {
     required this.proposedUnits,
     required this.quantity,
     this.provisionalPrice,
+    this.salePrice,
     this.lineNotes = '',
   }) : product = null,
        catalogUnit = null;
@@ -1031,7 +1096,9 @@ class _PurchaseDraftItem {
     String? unit,
     double? quantity,
     double? provisionalPrice,
+    double? salePrice,
     bool clearPrice = false,
+    bool clearSalePrice = false,
     String? lineNotes,
   }) => _PurchaseDraftItem(
     product: product,
@@ -1044,6 +1111,7 @@ class _PurchaseDraftItem {
     provisionalPrice: clearPrice
         ? null
         : provisionalPrice ?? this.provisionalPrice,
+    salePrice: clearSalePrice ? null : salePrice ?? this.salePrice,
     lineNotes: lineNotes ?? this.lineNotes,
   );
 
@@ -1056,6 +1124,7 @@ class _PurchaseDraftItem {
     this.proposedUnits = const [],
     required this.quantity,
     required this.provisionalPrice,
+    required this.salePrice,
     required this.lineNotes,
   });
 
@@ -1067,6 +1136,7 @@ class _PurchaseDraftItem {
           suggestedUnits: proposedUnits,
           orderedQuantity: quantity,
           provisionalUnitPrice: provisionalPrice,
+          saleUnitPrice: salePrice,
           lineNotes: lineNotes,
         )
       : PurchaseInvoiceCreateItem.catalog(
@@ -1074,6 +1144,7 @@ class _PurchaseDraftItem {
           unitId: catalogUnit!.id,
           orderedQuantity: quantity,
           provisionalUnitPrice: provisionalPrice,
+          saleUnitPrice: salePrice,
           lineNotes: lineNotes,
         );
 }

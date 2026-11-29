@@ -50,6 +50,7 @@ class PurchaseInvoicePriceSnapshot {
   final String currency;
   final List<PurchaseInvoiceProtectedPriceItem> items;
   final Map<String, double> provisionalPrices;
+  final Map<String, double> salePrices;
   final double? invoiceTotal;
   final bool locked;
   final int lockedInvoiceRevision;
@@ -68,6 +69,7 @@ class PurchaseInvoicePriceSnapshot {
     required this.currency,
     required this.items,
     required this.provisionalPrices,
+    this.salePrices = const {},
     required this.locked,
     this.lockedInvoiceRevision = 0,
     this.invoiceTotal,
@@ -79,6 +81,13 @@ class PurchaseInvoicePriceSnapshot {
 
   factory PurchaseInvoicePriceSnapshot.fromMap(Map<String, dynamic> data) {
     final provisional = <String, double>{};
+    final salePrices = <String, double>{};
+    for (final raw in (data['sale_prices'] as List? ?? const [])) {
+      if (raw is! Map) continue;
+      final id = raw['item_id']?.toString() ?? '';
+      final price = (raw['unit_price'] as num?)?.toDouble();
+      if (id.isNotEmpty && price != null) salePrices[id] = price;
+    }
     for (final raw in (data['provisional_items'] as List? ?? const [])) {
       if (raw is! Map) continue;
       final id = raw['item_id']?.toString() ?? '';
@@ -99,6 +108,7 @@ class PurchaseInvoicePriceSnapshot {
           .map(PurchaseInvoiceProtectedPriceItem.fromMap)
           .toList(growable: false),
       provisionalPrices: provisional,
+      salePrices: salePrices,
       invoiceTotal: (data['invoice_total'] as num?)?.toDouble(),
       locked: data['locked'] == true,
       lockedInvoiceRevision:
@@ -123,7 +133,7 @@ class PurchaseInvoicePriceSnapshot {
       itemCount == invoice.itemCount &&
       itemDigest == invoice.itemDigest &&
       currency == invoice.currency &&
-      pricingState == 'provisional' &&
+      (pricingState == 'provisional' || pricingState == 'initial') &&
       !locked;
 
   bool matches(PurchaseInvoiceRead invoice) {

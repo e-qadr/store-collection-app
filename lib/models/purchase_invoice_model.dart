@@ -56,18 +56,29 @@ class PurchaseInvoiceRead {
   final String id;
   final Map<String, dynamic> data;
   final List<Map<String, dynamic>>? itemDocuments;
+  final Map<String, double> salePrices;
+  final bool salePricesAvailable;
 
   PurchaseInvoiceRead({
     required this.id,
     required Map<String, dynamic> data,
     List<Map<String, dynamic>>? itemDocuments,
+    Map<String, double> salePrices = const {},
+    this.salePricesAvailable = false,
   }) : data = _sanitizePurchaseHeader(data),
+       salePrices = Map.unmodifiable(salePrices),
        itemDocuments = itemDocuments == null
            ? null
            : List.unmodifiable(itemDocuments.map(_sanitizePurchaseItem));
 
   PurchaseInvoiceRead withItems(List<Map<String, dynamic>> items) =>
-      PurchaseInvoiceRead(id: id, data: data, itemDocuments: items);
+      PurchaseInvoiceRead(
+        id: id,
+        data: data,
+        itemDocuments: items,
+        salePrices: salePrices,
+        salePricesAvailable: salePricesAvailable,
+      );
 
   int get schemaVersion => (data['schema_version'] as num?)?.toInt() ?? 0;
   String get documentId => id;
@@ -422,6 +433,7 @@ class PurchaseInvoiceAmendment {
   final String purchaseNumber;
   final String receivingBranchId;
   final String receivingBranchName;
+  final List<Map<String, dynamic>> salePriceChanges;
 
   const PurchaseInvoiceAmendment({
     required this.id,
@@ -442,6 +454,7 @@ class PurchaseInvoiceAmendment {
     this.purchaseNumber = '',
     this.receivingBranchId = '',
     this.receivingBranchName = '',
+    this.salePriceChanges = const [],
   });
 
   factory PurchaseInvoiceAmendment.fromMap(
@@ -489,6 +502,10 @@ class PurchaseInvoiceAmendment {
       purchaseNumber: data['purchase_number']?.toString() ?? '',
       receivingBranchId: data['receiving_branch_id']?.toString() ?? '',
       receivingBranchName: data['receiving_branch_name']?.toString() ?? '',
+      salePriceChanges: (data['sale_price_changes'] as List? ?? const [])
+          .whereType<Map>()
+          .map((entry) => Map<String, dynamic>.from(entry))
+          .toList(growable: false),
     );
   }
 

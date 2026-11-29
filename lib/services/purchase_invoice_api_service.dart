@@ -89,6 +89,7 @@ class PurchaseInvoiceCreateItem {
   final double orderedQuantity;
   final String lineNotes;
   final double? provisionalUnitPrice;
+  final double? saleUnitPrice;
 
   const PurchaseInvoiceCreateItem.catalog({
     required this.productId,
@@ -96,6 +97,7 @@ class PurchaseInvoiceCreateItem {
     required this.orderedQuantity,
     this.lineNotes = '',
     this.provisionalUnitPrice,
+    this.saleUnitPrice,
   }) : sourceType = 'catalog',
        materialName = '',
        groupText = '',
@@ -110,6 +112,7 @@ class PurchaseInvoiceCreateItem {
     this.suggestedUnits = const [],
     this.lineNotes = '',
     this.provisionalUnitPrice,
+    this.saleUnitPrice,
   }) : sourceType = 'unmatched',
        productId = '',
        unitId = '';
@@ -130,6 +133,7 @@ class PurchaseInvoiceCreateItem {
     if (lineNotes.trim().isNotEmpty) 'line_notes': lineNotes.trim(),
     if (provisionalUnitPrice != null)
       'provisional_unit_price': provisionalUnitPrice,
+    if (saleUnitPrice != null) 'sale_unit_price': saleUnitPrice,
   };
 }
 
@@ -179,6 +183,16 @@ class PurchaseAmendmentPriceInput {
   Map<String, dynamic> toJson() => {'item_id': itemId, 'unit_price': unitPrice};
 }
 
+class PurchaseAmendmentSalePriceInput {
+  final String itemId;
+  final double? unitPrice;
+  const PurchaseAmendmentSalePriceInput({
+    required this.itemId,
+    required this.unitPrice,
+  });
+  Map<String, dynamic> toJson() => {'item_id': itemId, 'unit_price': unitPrice};
+}
+
 /// A public operational line change. Monetary changes stay in the separate
 /// protected amendment-price document and never travel in this payload type.
 class PurchaseAmendmentItemChangeInput {
@@ -190,6 +204,7 @@ class PurchaseAmendmentItemChangeInput {
   final String? unitId;
   final double? orderedQuantity;
   final String? lineNotes;
+  final double? saleUnitPrice;
 
   const PurchaseAmendmentItemChangeInput({
     this.itemId = '',
@@ -198,6 +213,7 @@ class PurchaseAmendmentItemChangeInput {
     this.unitId,
     this.orderedQuantity,
     this.lineNotes,
+    this.saleUnitPrice,
   });
 
   Map<String, dynamic> toJson() => {
@@ -207,6 +223,7 @@ class PurchaseAmendmentItemChangeInput {
     if (unitId != null) 'unit_id': unitId,
     if (orderedQuantity != null) 'ordered_quantity': orderedQuantity,
     if (lineNotes != null) 'line_notes': lineNotes,
+    if (saleUnitPrice != null) 'sale_unit_price': saleUnitPrice,
   };
 }
 
@@ -241,9 +258,8 @@ class PurchaseInvoiceApiService {
 
   bool get isConfigured => _baseUrl.isNotEmpty;
 
-  /// Reads the safe operational invoice view from the command service. Prices
-  /// are deliberately absent; the server authorizes the caller by role and
-  /// receiving branch before returning its header and materials.
+  /// The server includes only sale prices in this branch-authorized view;
+  /// purchase prices remain in the protected price document.
   Future<PurchaseInvoiceRead> fetchInvoiceDetail(String invoiceId) async {
     final cleanInvoiceId = invoiceId.trim();
     if (cleanInvoiceId.isEmpty) {
@@ -266,6 +282,13 @@ class PurchaseInvoiceApiService {
     return PurchaseInvoiceRead(
       id: rawInvoice['id']?.toString() ?? cleanInvoiceId,
       data: Map<String, dynamic>.from(rawInvoice),
+      salePrices: {
+        for (final entry
+            in (response['sale_prices'] as List? ?? const []).whereType<Map>())
+          if (entry['item_id'] is String && entry['unit_price'] is num)
+            entry['item_id'] as String: (entry['unit_price'] as num).toDouble(),
+      },
+      salePricesAvailable: response['sale_prices'] is List,
       itemDocuments: rawItems
           .whereType<Map>()
           .map((entry) => Map<String, dynamic>.from(entry))
@@ -458,6 +481,7 @@ class PurchaseInvoiceApiService {
     String? generalManagerNotes,
     String? currency,
     List<PurchaseAmendmentPriceInput>? priceItems,
+    List<PurchaseAmendmentSalePriceInput>? salePriceItems,
     List<PurchaseAmendmentItemChangeInput>? itemChanges,
   }) => _command(
     '/v1/purchase-invoices/${Uri.encodeComponent(invoiceId)}/amendments',
@@ -475,6 +499,10 @@ class PurchaseInvoiceApiService {
       if (currency != null) 'currency': currency.toUpperCase(),
       if (priceItems != null)
         'price_items': priceItems.map((item) => item.toJson()).toList(),
+      if (salePriceItems != null)
+        'sale_price_items': salePriceItems
+            .map((item) => item.toJson())
+            .toList(),
       if (itemChanges != null)
         'item_changes': itemChanges.map((item) => item.toJson()).toList(),
     },

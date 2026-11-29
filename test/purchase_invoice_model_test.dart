@@ -191,8 +191,12 @@ void main() {
       'item_digest': 'a' * 64,
       'currency': 'SAR',
       'locked': false,
+      'sale_prices': [
+        {'item_id': 'item-1', 'unit_price': 17},
+      ],
     });
     expect(draft.matchesProvisional(invoice), isTrue);
+    expect(draft.salePrices['item-1'], 17);
     expect(
       PurchaseInvoicePriceSnapshot.fromMap({
         'invoice_id': 'purchase-1',

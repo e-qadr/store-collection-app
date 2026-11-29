@@ -14,8 +14,12 @@ import 'package:store_collection_app/screens/purchase_invoices/purchase_invoices
 PurchaseInvoiceRead fixtureInvoice({
   String status = 'pendingReceiverReview',
   int revision = 1,
+  Map<String, double> salePrices = const {},
+  bool salePricesAvailable = false,
 }) => PurchaseInvoiceRead(
   id: 'purchase-1',
+  salePrices: salePrices,
+  salePricesAvailable: salePricesAvailable,
   data: {
     'schema_version': 1,
     'workflow_version': 1,
@@ -286,7 +290,10 @@ void main() {
   testWidgets(
     'manager details show quantities and review state but never protected prices',
     (tester) async {
-      final invoice = fixtureInvoice();
+      final invoice = fixtureInvoice(
+        salePrices: {'item-1': 42},
+        salePricesAvailable: true,
+      );
       final prices = PurchaseInvoicePriceSnapshot.fromMap({
         'invoice_id': invoice.id,
         'invoice_revision': invoice.revision,
@@ -318,6 +325,8 @@ void main() {
       expect(find.text('بانتظار مراجعة المحاسب'), findsOneWidget);
       expect(find.byKey(const Key('confirm-purchase-receipt')), findsOneWidget);
       expect(find.textContaining('77'), findsNothing);
+      expect(find.text('42 YER'), findsOneWidget);
+      expect(find.text('سعر البيع'), findsOneWidget);
       expect(find.textContaining('PRIVATE-REF'), findsNothing);
       expect(find.byKey(const Key('protected-price-item-1')), findsNothing);
     },
@@ -349,6 +358,41 @@ void main() {
           reason: status,
         );
       }
+    },
+  );
+
+  testWidgets(
+    'manager amendment editor offers sale prices without purchase costs',
+    (tester) async {
+      final invoice = fixtureInvoice(
+        salePrices: {'item-1': 42},
+        salePricesAvailable: true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PurchaseInvoiceDetailsScreen(
+            invoiceId: invoice.id,
+            role: UserRole.manager,
+            branchId: 'branch-r',
+            fixtureInvoice: invoice,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('request-purchase-amendment')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('تعديل أسعار البيع'));
+      await tester.tap(find.text('تعديل أسعار البيع'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('amend-sale-item-1')), findsOneWidget);
+      expect(find.text('تعديل الأسعار المحمية'), findsNothing);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('amend-sale-item-1')))
+            .controller
+            ?.text,
+        '42.0',
+      );
     },
   );
 

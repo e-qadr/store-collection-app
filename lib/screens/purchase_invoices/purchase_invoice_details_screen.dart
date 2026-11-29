@@ -118,12 +118,18 @@ class _PurchaseAmendmentAddedDraft {
   final CatalogSelection selection;
   final TextEditingController quantity = TextEditingController(text: '1');
   final TextEditingController notes = TextEditingController();
+  final TextEditingController salePrice = TextEditingController();
 
   _PurchaseAmendmentAddedDraft(this.selection);
 
   PurchaseAmendmentItemChangeInput toInput() {
     final value = double.tryParse(quantity.text.trim());
+    final saleText = salePrice.text.trim();
+    final sale = saleText.isEmpty ? null : double.tryParse(saleText);
     if (value == null || !value.isFinite || value <= 0) {
+      throw const FormatException();
+    }
+    if (saleText.isNotEmpty && (sale == null || !sale.isFinite || sale < 0)) {
       throw const FormatException();
     }
     return PurchaseAmendmentItemChangeInput(
@@ -132,12 +138,14 @@ class _PurchaseAmendmentAddedDraft {
       unitId: selection.unit.id,
       orderedQuantity: value,
       lineNotes: notes.text.trim().isEmpty ? null : notes.text.trim(),
+      saleUnitPrice: sale,
     );
   }
 
   void dispose() {
     quantity.dispose();
     notes.dispose();
+    salePrice.dispose();
   }
 }
 
@@ -319,7 +327,7 @@ class _PurchaseInvoiceDetailsScreenState
                 trailing: '${invoice.items.length} مواد',
               ),
               const SizedBox(height: 8),
-              _itemsTable(invoice, verifiedPrices),
+              _itemsTable(invoice, verifiedPrices ?? verifiedDraft),
               const SizedBox(height: 8),
               _invoiceSummaryCard(invoice, verifiedPrices),
               _amendmentSection(invoice, verifiedPrices ?? verifiedDraft),
@@ -519,7 +527,11 @@ class _PurchaseInvoiceDetailsScreenState
     PurchaseInvoicePriceSnapshot? prices,
   ) {
     final showPrices = _mayReadPrices && prices != null;
-    final priceCurrency = prices?.currency ?? '';
+    final salePrices = invoice.salePricesAvailable
+        ? invoice.salePrices
+        : (prices?.salePrices ?? const <String, double>{});
+    final showSalePrices = invoice.salePricesAvailable || prices != null;
+    final priceCurrency = invoice.currency;
     final itemsWithNotes = invoice.items.where(
       (item) =>
           item.missingQuantity > 0 ||
@@ -536,7 +548,7 @@ class _PurchaseInvoiceDetailsScreenState
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: ConstrainedBox(
-                constraints: BoxConstraints(minWidth: showPrices ? 820 : 650),
+                constraints: BoxConstraints(minWidth: showPrices ? 920 : 750),
                 child: Table(
                   defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                   border: TableBorder.all(
@@ -551,6 +563,8 @@ class _PurchaseInvoiceDetailsScreenState
                     4: const FlexColumnWidth(1.2),
                     5: const FlexColumnWidth(1.5),
                     if (showPrices) 6: const FlexColumnWidth(1.75),
+                    if (showSalePrices)
+                      (showPrices ? 7 : 6): const FlexColumnWidth(1.4),
                   },
                   children: [
                     TableRow(
@@ -566,6 +580,8 @@ class _PurchaseInvoiceDetailsScreenState
                         _tableCell('الحالة', header: true),
                         if (showPrices)
                           _tableCell('السعر / الإجمالي', header: true),
+                        if (showSalePrices)
+                          _tableCell('سعر البيع', header: true),
                       ],
                     ),
                     ...invoice.items.map((item) {
@@ -590,9 +606,17 @@ class _PurchaseInvoiceDetailsScreenState
                           if (showPrices)
                             _tableCell(
                               protectedItem == null
-                                  ? '—'
+                                  ? (prices.provisionalPrices[item.id] == null
+                                        ? '—'
+                                        : '${_number(prices.provisionalPrices[item.id])} $priceCurrency')
                                   : '${_number(protectedItem.unitPrice)}\n${_number(protectedItem.lineTotal)} $priceCurrency',
                               key: Key('protected-price-${item.id}'),
+                            ),
+                          if (showSalePrices)
+                            _tableCell(
+                              salePrices[item.id] == null
+                                  ? '—'
+                                  : '${_number(salePrices[item.id])} $priceCurrency',
                             ),
                         ],
                       );
@@ -1547,6 +1571,19 @@ class _PurchaseInvoiceDetailsScreenState
                 '${entry.value['before'] ?? '-'} ← ${entry.value['after'] ?? '-'}',
               ),
             ),
+            ...amendment.salePriceChanges.map((change) {
+              final id = change['item_id']?.toString() ?? '';
+              final matching = invoice.items.where((item) => item.id == id);
+              final label =
+                  change['material_name']?.toString() ??
+                  (matching.isEmpty ? 'المادة' : matching.first.displayName);
+              final nextCurrency =
+                  amendment.changes['currency']?['after']?.toString() ??
+                  invoice.currency;
+              return Text(
+                'سعر بيع $label: ${change['before'] ?? 'غير محدد'} ${invoice.currency} ← ${change['after'] ?? 'غير محدد'} $nextCurrency',
+              );
+            }),
             if (amendment.hasItemChanges) _amendmentItems(invoice, amendment),
             const SizedBox(height: 8),
             Text(
@@ -1905,6 +1942,16 @@ class _PurchaseInvoiceDetailsScreenState
             text: prices?.provisionalPrices[item.id]?.toString() ?? '',
           ),
     };
+    final availableSalePrices = invoice.salePricesAvailable
+        ? invoice.salePrices
+        : prices?.salePrices;
+    final saleControllers = <String, TextEditingController>{
+      if (availableSalePrices != null)
+        for (final item in invoice.items)
+          item.id: TextEditingController(
+            text: availableSalePrices[item.id]?.toString() ?? '',
+          ),
+    };
     void disposeDraftControllers() {
       for (final controller in [
         reason,
@@ -1913,6 +1960,7 @@ class _PurchaseInvoiceDetailsScreenState
         supplierDate,
         notes,
         ...priceControllers.values,
+        ...saleControllers.values,
       ]) {
         controller.dispose();
       }
@@ -2077,6 +2125,13 @@ class _PurchaseInvoiceDetailsScreenState
                                           in priceControllers.values) {
                                         controller.clear();
                                       }
+                                      for (final controller
+                                          in saleControllers.values) {
+                                        controller.clear();
+                                      }
+                                      for (final draft in addedItemDrafts) {
+                                        draft.salePrice.clear();
+                                      }
                                     }
                                     selectedCurrency = next;
                                   }),
@@ -2114,14 +2169,14 @@ class _PurchaseInvoiceDetailsScreenState
                           ),
                           if (itemDrafts.isNotEmpty) ...[
                             const SizedBox(height: 18),
-                            Container(
-                              decoration: BoxDecoration(
-                                color: AppTheme.goldSurface,
-                                border: Border.all(
+                            Material(
+                              shape: RoundedRectangleBorder(
+                                side: const BorderSide(
                                   color: AppTheme.dividerColor,
                                 ),
                                 borderRadius: BorderRadius.circular(18),
                               ),
+                              color: AppTheme.goldSurface,
                               child: Theme(
                                 data: Theme.of(
                                   context,
@@ -2264,11 +2319,27 @@ class _PurchaseInvoiceDetailsScreenState
                                                             service: _catalog,
                                                           );
                                                       if (selection != null) {
-                                                        setDialogState(
-                                                          () =>
-                                                              draft.selection =
-                                                                  selection,
-                                                        );
+                                                        setDialogState(() {
+                                                          if (selection
+                                                                      .product
+                                                                      .id !=
+                                                                  draft
+                                                                      .original
+                                                                      .canonicalProductId ||
+                                                              selection
+                                                                      .unit
+                                                                      .id !=
+                                                                  draft
+                                                                      .original
+                                                                      .canonicalUnitId) {
+                                                            saleControllers[draft
+                                                                    .original
+                                                                    .id]
+                                                                ?.clear();
+                                                          }
+                                                          draft.selection =
+                                                              selection;
+                                                        });
                                                       }
                                                     },
                                                     icon: const Icon(
@@ -2381,6 +2452,18 @@ class _PurchaseInvoiceDetailsScreenState
                                                     'ملاحظة البند (اختيارية)',
                                               ),
                                             ),
+                                            const SizedBox(height: 8),
+                                            TextField(
+                                              controller: draft.salePrice,
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                    decimal: true,
+                                                  ),
+                                              decoration: InputDecoration(
+                                                labelText:
+                                                    'سعر البيع (اختياري) — $selectedCurrency',
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -2396,14 +2479,14 @@ class _PurchaseInvoiceDetailsScreenState
                               data: Theme.of(
                                 context,
                               ).copyWith(dividerColor: Colors.transparent),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: AppTheme.goldSurface,
-                                  border: Border.all(
+                              child: Material(
+                                shape: RoundedRectangleBorder(
+                                  side: const BorderSide(
                                     color: AppTheme.dividerColor,
                                   ),
                                   borderRadius: BorderRadius.circular(18),
                                 ),
+                                color: AppTheme.goldSurface,
                                 child: ExpansionTile(
                                   leading: const Icon(
                                     Icons.price_check_rounded,
@@ -2455,6 +2538,38 @@ class _PurchaseInvoiceDetailsScreenState
                               ),
                             ),
                           ],
+                          if (availableSalePrices != null) ...[
+                            const SizedBox(height: 8),
+                            ExpansionTile(
+                              leading: const Icon(Icons.sell_outlined),
+                              title: const Text('تعديل أسعار البيع'),
+                              subtitle: const Text(
+                                'اختياري — يطبق بعد موافقة المشاركين',
+                              ),
+                              children: invoice.items
+                                  .map(
+                                    (item) => Padding(
+                                      padding: const EdgeInsets.only(top: 10),
+                                      child: TextField(
+                                        key: Key('amend-sale-${item.id}'),
+                                        controller: saleControllers[item.id],
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: InputDecoration(
+                                          labelText:
+                                              'سعر بيع ${item.displayName} (${item.displayUnit}) — $selectedCurrency',
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(growable: false),
+                            ),
+                          ] else
+                            const Text(
+                              'تعذر تحميل أسعار البيع. أعد فتح الفاتورة قبل تعديلها.',
+                            ),
                         ],
                       ),
                     ),
@@ -2488,6 +2603,7 @@ class _PurchaseInvoiceDetailsScreenState
     );
     if (accepted == true) {
       final priceItems = <PurchaseAmendmentPriceInput>[];
+      final salePriceItems = <PurchaseAmendmentSalePriceInput>[];
       for (final item in invoice.items) {
         final controller = priceControllers[item.id];
         if (controller == null || controller.text.trim().isEmpty) {
@@ -2508,6 +2624,37 @@ class _PurchaseInvoiceDetailsScreenState
           );
         }
       }
+      for (final item in invoice.items) {
+        final controller = saleControllers[item.id];
+        if (controller == null) continue;
+        final draft = itemDrafts
+            .where((value) => value.original.id == item.id)
+            .firstOrNull;
+        if (draft?.remove == true) continue;
+        final text = controller.text.trim();
+        final value = text.isEmpty ? null : double.tryParse(text);
+        if (text.isNotEmpty &&
+            (value == null || !value.isFinite || value < 0)) {
+          _message('تحقق من قيمة سعر البيع.');
+          disposeDraftControllers();
+          return;
+        }
+        final selection = draft?.selection;
+        final changedSelection =
+            selection != null &&
+            (selection.product.id != item.canonicalProductId ||
+                selection.unit.id != item.canonicalUnitId);
+        final original = availableSalePrices == null
+            ? null
+            : availableSalePrices[item.id];
+        if (value != original ||
+            (value != null &&
+                (changedSelection || selectedCurrency != invoice.currency))) {
+          salePriceItems.add(
+            PurchaseAmendmentSalePriceInput(itemId: item.id, unitPrice: value),
+          );
+        }
+      }
       final hasHeaderChange =
           supplier.text.trim() != invoice.supplierName ||
           supplierNumber.text.trim() != invoice.supplierInvoiceNumber ||
@@ -2524,12 +2671,15 @@ class _PurchaseInvoiceDetailsScreenState
           itemChanges.add(draft.toInput());
         }
       } on FormatException {
-        _message('تحقق من الكمية المقترحة لكل مادة.');
+        _message('تحقق من الكمية وسعر البيع المقترحين لكل مادة.');
         disposeDraftControllers();
         return;
       }
       if (reason.text.trim().isEmpty ||
-          (!hasHeaderChange && priceItems.isEmpty && itemChanges.isEmpty)) {
+          (!hasHeaderChange &&
+              priceItems.isEmpty &&
+              salePriceItems.isEmpty &&
+              itemChanges.isEmpty)) {
         _message('أدخل سبباً وتغييراً واحداً على الأقل.');
       } else {
         await _run(() async {
@@ -2556,6 +2706,7 @@ class _PurchaseInvoiceDetailsScreenState
                 ? null
                 : selectedCurrency,
             priceItems: priceItems.isEmpty ? null : priceItems,
+            salePriceItems: salePriceItems.isEmpty ? null : salePriceItems,
             itemChanges: itemChanges.isEmpty ? null : itemChanges,
             idempotencyKey: PurchaseInvoiceApiService.generateIdempotencyKey(),
           );

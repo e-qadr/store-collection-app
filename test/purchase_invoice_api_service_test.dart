@@ -8,6 +8,33 @@ import 'package:store_collection_app/services/purchase_invoice_api_service.dart'
 
 void main() {
   test(
+    'invoice view parses sale prices without receiving protected purchase prices',
+    () async {
+      final service = PurchaseInvoiceApiService(
+        baseUrl: 'https://api.example.test',
+        tokenProvider: () async => 'id-token',
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'invoice': {'id': 'purchase-1', 'revision': 1},
+              'items': [],
+              'sale_prices': [
+                {'item_id': 'line-1', 'unit_price': 18},
+              ],
+            }),
+            200,
+          ),
+        ),
+      );
+      final invoice = await service.fetchInvoiceDetail('purchase-1');
+      expect(invoice.salePricesAvailable, isTrue);
+      expect(invoice.salePrices['line-1'], 18);
+      expect(invoice.withItems([]).salePrices['line-1'], 18);
+      expect(invoice.data.containsKey('sale_prices'), isFalse);
+    },
+  );
+
+  test(
     'creation uses the separate purchase command and keeps provisional price protected in transit',
     () async {
       late http.Request captured;
@@ -38,6 +65,7 @@ void main() {
             unitText: 'حبة',
             orderedQuantity: 2,
             provisionalUnitPrice: 7,
+            saleUnitPrice: 12,
             lineNotes: 'line note',
           ),
         ],
@@ -46,6 +74,7 @@ void main() {
       expect(captured.url.path, '/v1/purchase-invoices');
       expect(captured.headers['authorization'], 'Bearer id-token');
       expect(body['items'][0]['provisional_unit_price'], 7);
+      expect(body['items'][0]['sale_unit_price'], 12);
       expect(body['items'][0]['line_notes'], 'line note');
       expect(result.invoiceId, 'purchase-1');
     },
