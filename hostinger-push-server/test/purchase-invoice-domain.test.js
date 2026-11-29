@@ -256,6 +256,17 @@ test("amendments validate an explicitly selected invoice currency", () => {
   }), (error) => error.code === "invalid-argument");
 });
 
+test("sale amendment values allow removal and added-item prices but reject invalid values", () => {
+  const value = validateAmendmentCreatePayload({expected_revision: 1, reason: "update sale price",
+    sale_price_items: [{item_id: "old", unit_price: null}],
+    item_changes: [{operation: "add", product_id: "p", unit_id: "u", ordered_quantity: 2, sale_unit_price: 20}],
+  });
+  assert.equal(value.sale_price_items[0].unit_price, null);
+  assert.equal(value.item_changes[0].sale_unit_price, 20);
+  assert.throws(() => validateAmendmentCreatePayload({expected_revision: 1, reason: "bad",
+    sale_price_items: [{item_id: "old", unit_price: -1}]}));
+});
+
 test("review product validation supports the bounded dynamic catalog unit limit", () => {
   const units = Array.from({length: MAX_CATALOG_UNITS}, (_, index) => ({
     unit_id: index === 0 ? "primary" : `unit_${index + 1}`,

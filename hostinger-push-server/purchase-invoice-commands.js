@@ -113,7 +113,7 @@ const HISTORY_KEYS = new Set([
 const PROTECTED_PRICE_KEYS = new Set([
   "id", "invoice_id", "invoice_revision", "pricing_revision", "pricing_state", "item_count",
   "item_digest", "currency", "pricing_mode", "provisional_items", "items", "invoice_total", "pricing_notes",
-  "confirmed_by", "confirmed_by_name", "confirmed_by_role", "confirmed_at", "locked",
+  "confirmed_by", "confirmed_by_name", "confirmed_by_role", "confirmed_at", "locked", "sale_prices",
   "locked_by", "locked_by_name", "locked_at", "locked_invoice_revision",
   "accounting_reference", "accountant_notes", "posting_override",
 ]);
@@ -804,10 +804,32 @@ async function readPurchaseInvoiceView({firestore, actorUid, invoiceId}) {
     throw new PurchaseCommandError("not-found", 404, "The purchase invoice is unavailable.");
   }
   const itemSnapshot = await itemsCollection(invoiceRef).orderBy("line_number", "asc").get();
+  const priceSnapshot = await firestore.collection(COLLECTIONS.prices).doc(invoiceId).get();
+  const price = priceSnapshot.data();
+  // Expose only sale prices to an authorized invoice viewer. Purchase costs,
+  // accounting data and the protected document itself remain private.
+  const publicItems = itemSnapshot.docs.map((document) => document.data());
+  const lockedSnapshotMatches = price?.locked === true && invoice.status === STATUS.postedToAccounting &&
+    Number.isSafeInteger(price.locked_invoice_revision) && price.locked_invoice_revision <= invoice.revision &&
+    Array.isArray(price.items) && publicItems.every((item) => {
+      const protectedItem = price.items.find((entry) => entry.item_id === item.item_id);
+      return protectedItem && protectedItem.original_material_name === item.original_material_name &&
+        protectedItem.original_unit_text === item.original_unit_text &&
+        protectedItem.ordered_quantity === item.ordered_quantity &&
+        protectedItem.received_quantity === item.received_quantity;
+    });
+  const salePrices = priceSnapshot.exists &&
+    ((price?.invoice_revision === invoice.revision && price?.item_digest === invoice.item_digest) || lockedSnapshotMatches) &&
+    price?.currency === invoice.currency &&
+    Array.isArray(price.sale_prices) ? price.sale_prices.filter((entry) =>
+      typeof entry?.item_id === "string" && typeof entry.unit_price === "number" &&
+      Number.isFinite(entry.unit_price) && entry.unit_price >= 0,
+    ).map((entry) => ({item_id: entry.item_id, unit_price: entry.unit_price})) : [];
   return {
     invoice: publicInvoiceDocument(invoice, HEADER_KEYS),
     items: itemSnapshot.docs.map((document) =>
       publicInvoiceDocument(document.data(), ITEM_KEYS)),
+    sale_prices: salePrices,
   };
 }
 
@@ -849,11 +871,27 @@ async function readPurchaseAmendmentView({firestore, actorUid, invoiceId, amendm
     throw new PurchaseCommandError("not-found", 404, "The amendment is unavailable.");
   }
   const view = publicAmendmentView(amendment, invoice);
+  if (amendment.includes_protected_price_changes === true) {
+    const priceSnapshot = await firestore.collection(COLLECTIONS.amendmentPrices).doc(amendmentId).get();
+    const price = priceSnapshot.data();
+    if (priceSnapshot.exists && price?.invoice_id === invoiceId &&
+        Array.isArray(price.sale_price_items)) {
+      view.sale_price_changes = price.sale_price_items.filter((item) =>
+        typeof item?.item_id === "string" &&
+        (item.old_unit_price === null || (typeof item.old_unit_price === "number" && Number.isFinite(item.old_unit_price))) &&
+        (item.new_unit_price === null || (typeof item.new_unit_price === "number" && Number.isFinite(item.new_unit_price))),
+      ).map((item) => ({item_id: item.item_id, before: item.old_unit_price, after: item.new_unit_price}));
+    }
+  }
   if (view.has_item_changes) {
     const itemSnapshot = await amendmentItemsCollection(
         firestore.collection(COLLECTIONS.amendments).doc(amendmentId),
     ).orderBy("line_number", "asc").get();
     view.item_changes = itemSnapshot.docs.map((document) => publicJsonValue(document.data()));
+    for (const change of view.sale_price_changes || []) {
+      const item = view.item_changes.find((entry) => entry.item_id === change.item_id);
+      if (item?.after?.product_name) change.material_name = String(item.after.product_name).slice(0, 400);
+    }
   }
   return view;
 }
@@ -1214,6 +1252,9 @@ async function createPurchaseInvoice({
         item_digest: itemDigest,
         currency: payload.currency,
         provisional_items: provisionalItems,
+        sale_prices: payload.items.map((input, index) => input.sale_unit_price === undefined ? null : {
+          item_id: itemIds[index], unit_price: input.sale_unit_price,
+        }).filter(Boolean),
         locked: false,
         confirmed_by: actor.uid,
         confirmed_by_name: actor.name,
@@ -1816,6 +1857,7 @@ async function confirmPrices({firestore, actorUid, invoiceId, payload, idempoten
         pricing_mode: currentPrice.pricing_mode,
         provisional_items: Array.isArray(currentPrice.provisional_items) ?
           currentPrice.provisional_items : [],
+        sale_prices: Array.isArray(currentPrice.sale_prices) ? currentPrice.sale_prices : [],
         items,
         invoice_total: total,
         pricing_notes: payload.pricing_notes,
@@ -2923,7 +2965,7 @@ function amendmentResponse(invoice, amendmentId, status = "pending", amendment) 
 }
 
 function amendmentPriceDocument({
-  amendmentRef, invoice, actor, priceItems, price, timestamp, currency,
+  amendmentRef, invoice, actor, priceItems, salePriceItems, price, timestamp, currency,
 }) {
   const existing = new Map(
       (Array.isArray(price?.provisional_items) ? price.provisional_items : [])
@@ -2940,6 +2982,11 @@ function amendmentPriceDocument({
     price_items: priceItems.map((entry) => ({
       item_id: entry.item_id,
       old_unit_price: existing.get(entry.item_id) ?? null,
+      new_unit_price: entry.unit_price,
+    })),
+    sale_price_items: (salePriceItems || []).map((entry) => ({
+      item_id: entry.item_id,
+      old_unit_price: (price.sale_prices || []).find((old) => old.item_id === entry.item_id)?.unit_price ?? null,
       new_unit_price: entry.unit_price,
     })),
     created_by: actor.uid,
@@ -3000,8 +3047,12 @@ async function createPurchaseAmendment({
         amendmentRef,
         itemChanges: payload.item_changes,
       });
+      const addedSalePriceItems = (payload.item_changes || []).flatMap((change, index) =>
+        change.operation === "add" && change.sale_unit_price !== undefined ?
+          [{item_id: amendmentItems[index].item_id, unit_price: change.sale_unit_price}] : []);
+      const salePriceItems = [...(payload.sale_price_items || []), ...addedSalePriceItems];
       let price;
-      if (payload.price_items) {
+      if (payload.price_items || salePriceItems.length > 0) {
         const priceRef = firestore.collection(COLLECTIONS.prices).doc(invoiceId);
         const priceSnapshot = await transaction.get(priceRef);
         price = priceSnapshot.data();
@@ -3024,7 +3075,7 @@ async function createPurchaseAmendment({
           ...storedItems.filter((item) => !removedIds.has(item.item_id)),
           ...amendmentItems.filter((item) => item.operation === "add"),
         ].map((item) => item.item_id));
-        if (payload.price_items.some((entry) => !itemIds.has(entry.item_id))) {
+        if ([...(payload.price_items || []), ...salePriceItems].some((entry) => !itemIds.has(entry.item_id))) {
           throw new PurchaseCommandError(
               "items-mismatch", 409, "A protected price item is invalid.",
           );
@@ -3065,7 +3116,7 @@ async function createPurchaseAmendment({
         item_change_count: amendmentItems.length,
         ...(amendmentItems.length > 0 ?
           {item_change_digest: amendmentItemDigest(amendmentItems)} : {}),
-        includes_protected_price_changes: Boolean(payload.price_items),
+        includes_protected_price_changes: Boolean(payload.price_items || salePriceItems.length > 0),
         required_approvers: requiredApprovers,
         approvals: [requesterApproval],
         requested_by: actor.uid,
@@ -3078,9 +3129,9 @@ async function createPurchaseAmendment({
       amendmentItems.forEach((item) => {
         transaction.set(amendmentItemsCollection(amendmentRef).doc(item.id), item);
       });
-      if (payload.price_items) {
+      if (payload.price_items || salePriceItems.length > 0) {
         transaction.set(amendmentPriceRef, amendmentPriceDocument({
-          amendmentRef, invoice, actor, priceItems: payload.price_items, price, timestamp,
+          amendmentRef, invoice, actor, priceItems: payload.price_items || [], salePriceItems, price, timestamp,
           currency: payload.changes.currency || invoice.currency,
         }));
       }
@@ -3319,6 +3370,34 @@ async function decidePurchaseAmendment({
             "price-snapshot-invalid", 409, "The protected price draft is invalid.",
         );
       }
+      const amendmentSaleItems = amendmentPriceSnapshot?.data()?.sale_price_items || [];
+      if (!Array.isArray(amendmentSaleItems)) {
+        throw new PurchaseCommandError("amendment-price-invalid", 409, "The selling price changes are invalid.");
+      }
+      const oldItemsBySaleId = new Map(invoiceItems.map((item) => [item.item_id, item]));
+      const nextItemsBySaleId = new Map(nextItems.map((item) => [item.item_id, item]));
+      const saleById = new Map();
+      if (!currencyChanged) {
+        for (const entry of Array.isArray(price.sale_prices) ? price.sale_prices : []) {
+          const oldItem = oldItemsBySaleId.get(entry.item_id);
+          const nextItem = nextItemsBySaleId.get(entry.item_id);
+          if (oldItem && nextItem && oldItem.canonical_product_id === nextItem.canonical_product_id &&
+              oldItem.canonical_unit_id === nextItem.canonical_unit_id &&
+              oldItem.original_unit_text === nextItem.original_unit_text) saleById.set(entry.item_id, entry.unit_price);
+        }
+      }
+      const changedSaleIds = new Set();
+      for (const entry of amendmentSaleItems) {
+        if (!nextItemsBySaleId.has(entry.item_id) || changedSaleIds.has(entry.item_id) ||
+            (entry.new_unit_price !== null && (typeof entry.new_unit_price !== "number" ||
+              !Number.isFinite(entry.new_unit_price) || entry.new_unit_price < 0))) {
+          throw new PurchaseCommandError("amendment-price-invalid", 409, "The selling price changes are invalid.");
+        }
+        changedSaleIds.add(entry.item_id);
+        if (entry.new_unit_price === null) saleById.delete(entry.item_id);
+        else saleById.set(entry.item_id, entry.new_unit_price);
+      }
+      const nextSalePrices = [...saleById].map(([item_id, unit_price]) => ({item_id, unit_price}));
       await closeOpenTasks(transaction, firestore, {
         entityId: invoiceId,
         recipientIds: amendment.required_approvers.map((entry) => entry.uid),
@@ -3360,6 +3439,7 @@ async function decidePurchaseAmendment({
           item_digest: nextItemDigest,
           currency: nextCurrency,
           provisional_items: provisionalItems,
+          sale_prices: nextSalePrices,
           locked: false,
         }));
       } else if (needsPriceUpdate) {
@@ -3414,6 +3494,7 @@ async function decidePurchaseAmendment({
               item_digest: nextItemDigest,
               provisional_items: provisionalItems,
               pricing_state: "provisional",
+              sale_prices: nextSalePrices,
               items: [],
               invoice_total: 0,
             });
@@ -3443,6 +3524,7 @@ async function decidePurchaseAmendment({
             items: confirmedItems,
             invoice_total: invoiceTotal,
             pricing_state: "confirmed",
+            sale_prices: nextSalePrices,
           };
           assertProtectedPrice(
               {...invoice, revision: nextRevision, item_digest: nextItemDigest},
@@ -3457,6 +3539,7 @@ async function decidePurchaseAmendment({
             items: confirmedItems,
             invoice_total: invoiceTotal,
             pricing_state: "confirmed",
+            sale_prices: nextSalePrices,
           });
           }
         } else {
@@ -3466,6 +3549,7 @@ async function decidePurchaseAmendment({
             item_digest: nextItemDigest,
             provisional_items: provisionalItems,
             pricing_state: provisionalItems.length === nextItems.length ? "initial" : "provisional",
+            sale_prices: nextSalePrices,
           });
         }
       } else {

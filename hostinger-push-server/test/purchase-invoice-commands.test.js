@@ -14,6 +14,8 @@ const {
   decidePurchaseAmendment,
   postToAccounting,
   reviewProductTask,
+  readPurchaseInvoiceView,
+  readPurchaseAmendmentView,
   syncProductBranchAccounting,
   updateCatalogPrice,
 } = require("../purchase-invoice-commands");
@@ -516,7 +518,12 @@ test("purchase creation rejects a transfer-only Main Branch without writing an i
 
 test("new receipt is non-blocking with unresolved review tasks and goes directly to accounting", async () => {
   const firestore = new FakeFirestore(seed());
-  const {result} = await createInvoice(firestore);
+  const payloadWithSale = createPayload();
+  payloadWithSale.items[1].sale_unit_price = 12;
+  const result = await createPurchaseInvoice({
+    firestore, actorUid: "collector", payload: payloadWithSale,
+    idempotencyKey: "receipt-unmatched-sale-1", timestamp: now, randomUUID: uuidFactory(),
+  });
   const invoiceId = result.responseData.invoice_id;
   const items = publicItems(firestore, invoiceId);
   const payload = {
@@ -547,6 +554,8 @@ test("new receipt is non-blocking with unresolved review tasks and goes directly
   });
   assert.equal(receipt.responseData.status, "pendingAccountingEntry");
   assert.equal(firestore.document(COLLECTIONS.prices, invoiceId).pricing_state, "provisional");
+  assert.deepEqual(firestore.document(COLLECTIONS.prices, invoiceId).sale_prices,
+      [{item_id: items[1].item_id, unit_price: 12}]);
   assert.equal(findTask(firestore, invoiceId).status, "pending_review");
 });
 
@@ -554,6 +563,7 @@ test("new fully priced purchase confirms protected prices and bypasses the colle
   const firestore = new FakeFirestore(seed());
   const payload = createPayload();
   payload.items = [payload.items[0]];
+  payload.items[0].sale_unit_price = 15;
   const created = await createPurchaseInvoice({
     firestore,
     actorUid: "collector",
@@ -564,6 +574,8 @@ test("new fully priced purchase confirms protected prices and bypasses the colle
   });
   const invoiceId = created.responseData.invoice_id;
   const [item] = publicItems(firestore, invoiceId);
+  assert.deepEqual(firestore.document(COLLECTIONS.prices, invoiceId).sale_prices,
+      [{item_id: item.item_id, unit_price: 15}]);
   // Match the ordering contract enforced by the real Firestore SDK.  This
   // protects the manager confirmation path from a read-after-write regression.
   firestore.enforceReadsBeforeWrites = true;
@@ -590,10 +602,69 @@ test("new fully priced purchase confirms protected prices and bypasses the colle
   assert.equal(price.items[0].received_quantity, 5);
   assert.equal(price.items[0].line_total, 45);
   assert.equal(price.confirmed_by_role, "collector");
+  assert.deepEqual(price.sale_prices, [{item_id: item.item_id, unit_price: 15}]);
   assert.doesNotMatch(
       JSON.stringify(firestore.document(COLLECTIONS.invoices, invoiceId)),
       /unit_price|line_total|invoice_total/,
   );
+});
+
+test("receiving manager sees only sale prices and sale amendments wait for all participants", async () => {
+  const firestore = new FakeFirestore(seed());
+  const payload = createPayload();
+  payload.items = [{...payload.items[0], sale_unit_price: 15}];
+  const created = await createPurchaseInvoice({firestore, actorUid: "collector", payload,
+    idempotencyKey: "sale-amend-create-1", timestamp: now, randomUUID: uuidFactory()});
+  const invoiceId = created.responseData.invoice_id;
+  const item = publicItems(firestore, invoiceId)[0];
+  const view = await readPurchaseInvoiceView({firestore, actorUid: "manager-r", invoiceId});
+  assert.deepEqual(view.sale_prices, [{item_id: item.item_id, unit_price: 15}]);
+  assert.doesNotMatch(JSON.stringify({invoice: view.invoice, items: view.items}), /unit_price|invoice_total/);
+  await assert.rejects(() => readPurchaseInvoiceView({firestore, actorUid: "manager-x", invoiceId}),
+      (error) => error.code === "not-found");
+  const request = await createPurchaseAmendment({firestore, actorUid: "manager-r", invoiceId,
+    payload: {expected_revision: 1, reason: "تحديث سعر البيع", changes: {},
+      sale_price_items: [{item_id: item.item_id, unit_price: 20}]},
+    idempotencyKey: "sale-amend-request-1", timestamp: now});
+  const amendmentId = request.responseData.amendment_id;
+  const amendment = await readPurchaseAmendmentView({firestore, actorUid: "manager-r", invoiceId, amendmentId});
+  assert.deepEqual(amendment.sale_price_changes, [{item_id: item.item_id, before: 15, after: 20}]);
+  assert.doesNotMatch(JSON.stringify(amendment), /old_unit_price|new_unit_price|price_items/);
+  assert.equal(firestore.document(COLLECTIONS.prices, invoiceId).sale_prices[0].unit_price, 15);
+  await decidePurchaseAmendment({firestore, actorUid: "collector", invoiceId, amendmentId,
+    payload: {expected_revision: 1, decision: "approve"},
+    idempotencyKey: "sale-amend-approve-1", timestamp: now});
+  assert.equal(firestore.document(COLLECTIONS.prices, invoiceId).sale_prices[0].unit_price, 20);
+  assert.equal(firestore.document(COLLECTIONS.prices, invoiceId).provisional_items[0].unit_price, 9);
+  const rejected = await createPurchaseAmendment({firestore, actorUid: "manager-r", invoiceId,
+    payload: {expected_revision: 2, reason: "إزالة سعر البيع", changes: {},
+      sale_price_items: [{item_id: item.item_id, unit_price: null}]},
+    idempotencyKey: "sale-amend-reject-create-1", timestamp: now});
+  await decidePurchaseAmendment({firestore, actorUid: "collector", invoiceId,
+    amendmentId: rejected.responseData.amendment_id,
+    payload: {expected_revision: 2, decision: "reject", reason: "غير مناسب"},
+    idempotencyKey: "sale-amend-reject-1", timestamp: now});
+  assert.equal(firestore.document(COLLECTIONS.prices, invoiceId).sale_prices[0].unit_price, 20);
+});
+
+test("sale prices remain visible to the receiving manager after accounting posting", async () => {
+  const firestore = new FakeFirestore(seed());
+  const payload = createPayload();
+  payload.items = [{...payload.items[0], sale_unit_price: 19}];
+  const created = await createPurchaseInvoice({firestore, actorUid: "collector", payload,
+    idempotencyKey: "sale-post-create-1", timestamp: now, randomUUID: uuidFactory()});
+  const invoiceId = created.responseData.invoice_id;
+  const item = publicItems(firestore, invoiceId)[0];
+  await confirmReceipt({firestore, actorUid: "manager-r", invoiceId,
+    payload: {expected_revision: 1, items: [{item_id: item.item_id, received_quantity: 5,
+      damaged_quantity: 0, missing_quantity: 0}]},
+    idempotencyKey: "sale-post-receipt-1", timestamp: now});
+  await postToAccounting({firestore, actorUid: "accountant", invoiceId,
+    payload: {expected_revision: 2, accounting_reference: "ACC-1", override_unresolved_materials: false},
+    idempotencyKey: "sale-post-accounting-1", timestamp: now});
+  const view = await readPurchaseInvoiceView({firestore, actorUid: "manager-r", invoiceId});
+  assert.deepEqual(view.sale_prices, [{item_id: item.item_id, unit_price: 19}]);
+  assert.doesNotMatch(JSON.stringify(view.invoice), /accounting_reference|invoice_total/);
 });
 
 test("receipt variance remains immutable until the receiving manager and creator approve an amendment", async () => {
@@ -1561,6 +1632,7 @@ test("approved amendment can remove and add catalog materials atomically", async
           unit_id: "box",
           ordered_quantity: 4,
           line_notes: "Added by approved amendment",
+          sale_unit_price: 33,
         },
       ],
     },
@@ -1574,6 +1646,11 @@ test("approved amendment can remove and add catalog materials atomically", async
   assert.equal(amendmentItems.length, 2);
   assert.ok(amendmentItems.some((item) => item.operation === "remove" && item.after === null));
   assert.ok(amendmentItems.some((item) => item.operation === "add" && item.before === null));
+  const addedProposal = amendmentItems.find((item) => item.operation === "add");
+  const amendmentView = await readPurchaseAmendmentView({firestore, actorUid: "manager-r", invoiceId, amendmentId});
+  assert.equal(amendmentView.sale_price_changes[0].material_name, "مادة مطابقة");
+  assert.equal(amendmentView.sale_price_changes[0].after, 33);
+  assert.doesNotMatch(JSON.stringify(addedProposal), /sale_unit_price/);
 
   await decidePurchaseAmendment({
     firestore, actorUid: "collector", invoiceId, amendmentId,
@@ -1590,6 +1667,8 @@ test("approved amendment can remove and add catalog materials atomically", async
   assert.equal(added?.ordered_quantity, 4);
   assert.equal(added?.line_notes, "Added by approved amendment");
   assert.equal(firestore.document(COLLECTIONS.prices, invoiceId).item_count, 2);
+  assert.deepEqual(firestore.document(COLLECTIONS.prices, invoiceId).sale_prices,
+      [{item_id: added.item_id, unit_price: 33}]);
 });
 
 test("header-only amendments remain available through every pre-final purchase state", async () => {

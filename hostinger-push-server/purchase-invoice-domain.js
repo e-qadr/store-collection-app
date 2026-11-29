@@ -191,7 +191,7 @@ function validateCreatePayload(body) {
     const item = object(raw, `items[${index}]`);
     onlyKeys(item, new Set([
       "source_type", "product_id", "unit_id", "material_name", "group_text",
-      "unit_text", "suggested_units", "ordered_quantity", "line_notes", "provisional_unit_price",
+      "unit_text", "suggested_units", "ordered_quantity", "line_notes", "provisional_unit_price", "sale_unit_price",
     ]), `items[${index}]`);
     const sourceType = purchaseCreateField("purchase-item-source-invalid", () =>
       requiredString(item.source_type, `items[${index}].source_type`, 16));
@@ -212,6 +212,10 @@ function validateCreatePayload(body) {
       ),
       provisional_unit_price: item.provisional_unit_price === undefined ? undefined :
         purchaseCreateField("purchase-price-invalid", () => number(item.provisional_unit_price, `items[${index}].provisional_unit_price`, {
+          maximum: MAX_PRICE,
+        })),
+      sale_unit_price: item.sale_unit_price === undefined ? undefined :
+        purchaseCreateField("purchase-price-invalid", () => number(item.sale_unit_price, `items[${index}].sale_unit_price`, {
           maximum: MAX_PRICE,
         })),
     };
@@ -365,7 +369,7 @@ function amendmentItemChange(raw, index) {
   const field = `item_changes[${index}]`;
   const item = object(raw, field);
   onlyKeys(item, new Set([
-    "operation", "item_id", "product_id", "unit_id", "ordered_quantity", "line_notes",
+    "operation", "item_id", "product_id", "unit_id", "ordered_quantity", "line_notes", "sale_unit_price",
   ]), field);
   const operation = item.operation === undefined ? "update" :
     requiredString(item.operation, `${field}.operation`, 16);
@@ -383,6 +387,9 @@ function amendmentItemChange(raw, index) {
   const hasUnit = hasOwn(item, "unit_id");
   const hasQuantity = hasOwn(item, "ordered_quantity");
   const hasNotes = hasOwn(item, "line_notes");
+  if (hasOwn(item, "sale_unit_price") && operation !== "add") {
+    throw new PurchaseCommandError("invalid-argument", 400, `${field}.sale_unit_price is only valid for added items.`);
+  }
   if (operation === "add") {
     if (hasOwn(item, "item_id") || !hasProduct || !hasUnit || !hasQuantity || hasNotes && item.line_notes === null) {
       throw new PurchaseCommandError("invalid-argument", 400, `${field} is invalid.`);
@@ -421,6 +428,7 @@ function amendmentItemChange(raw, index) {
     unit_id: hasUnit ? documentId(item.unit_id, `${field}.unit_id`, MAX_UNIT_ID_BYTES) : undefined,
     ordered_quantity: quantity,
     line_notes: lineNotes,
+    sale_unit_price: hasOwn(item, "sale_unit_price") ? number(item.sale_unit_price, `${field}.sale_unit_price`, {maximum: MAX_PRICE}) : undefined,
   });
 }
 
@@ -428,7 +436,7 @@ function validateAmendmentCreatePayload(body) {
   const input = object(body);
   onlyKeys(input, new Set([
     "expected_revision", "reason", "supplier_name", "supplier_invoice_number",
-    "supplier_invoice_date", "general_manager_notes", "currency", "price_items", "item_changes",
+    "supplier_invoice_date", "general_manager_notes", "currency", "price_items", "sale_price_items", "item_changes",
   ]), "body");
   const changes = compact({
     supplier_name: amendmentStringChange(input, "supplier_name", MAX_SUPPLIER_BYTES),
@@ -459,11 +467,23 @@ function validateAmendmentCreatePayload(body) {
     ensureUniqueItemIds(priceItems);
   }
   let itemChanges;
+  let salePriceItems;
+  if (hasOwn(input, "sale_price_items")) {
+    salePriceItems = boundedItems(input.sale_price_items, "sale_price_items").map((raw, index) => {
+      const item = object(raw, `sale_price_items[${index}]`);
+      onlyKeys(item, new Set(["item_id", "unit_price"]), `sale_price_items[${index}]`);
+      return {
+        item_id: documentId(item.item_id, `sale_price_items[${index}].item_id`, MAX_ITEM_ID_BYTES),
+        unit_price: item.unit_price === null ? null : number(item.unit_price, `sale_price_items[${index}].unit_price`, {maximum: MAX_PRICE}),
+      };
+    });
+    ensureUniqueItemIds(salePriceItems);
+  }
   if (hasOwn(input, "item_changes")) {
     itemChanges = boundedItems(input.item_changes, "item_changes").map(amendmentItemChange);
     ensureUniqueItemIds(itemChanges);
   }
-  if (Object.keys(changes).length === 0 && !priceItems && !itemChanges) {
+  if (Object.keys(changes).length === 0 && !priceItems && !salePriceItems && !itemChanges) {
     throw new PurchaseCommandError(
         "amendment-no-changes", 400, "An amendment must include a change.",
     );
@@ -473,6 +493,7 @@ function validateAmendmentCreatePayload(body) {
     reason: requiredString(input.reason, "reason", MAX_NOTES_BYTES),
     changes,
     price_items: priceItems,
+    sale_price_items: salePriceItems,
     item_changes: itemChanges,
   });
 }
