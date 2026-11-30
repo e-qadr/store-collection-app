@@ -2815,6 +2815,62 @@ service cloud.firestore {
         ]);
     }
 
+    // Product shortages are separate from general branch requests. Only the
+    // branch manager may submit catalog items for their branch; only a general
+    // manager may mark an individual item completed.
+    match /product_shortage_requests/{shortageId} {
+      allow get, list: if operationalUser() &&
+        (role() == 'collector' ||
+          (role() == 'manager' && resource.data.branch_id == profile().get('branchId', '')));
+      allow create: if operationalUser() && role() == 'manager' &&
+        request.resource.data.keys().hasOnly([
+          'id', 'branch_id', 'branch_name', 'brand_id', 'product_id', 'product_name',
+          'unit_id', 'unit_value', 'unit_snapshot', 'status', 'created_by', 'created_by_name',
+          'created_at', 'last_updated'
+        ]) &&
+        request.resource.data.keys().hasAll([
+          'id', 'branch_id', 'branch_name', 'brand_id', 'product_id', 'product_name',
+          'unit_id', 'unit_value', 'unit_snapshot', 'status', 'created_by', 'created_by_name',
+          'created_at', 'last_updated'
+        ]) &&
+        request.resource.data.id == shortageId &&
+        request.resource.data.branch_id is string &&
+        request.resource.data.branch_id == profile().get('branchId', '') &&
+        branchRequestTargetIsOperational(request.resource.data) &&
+        get(/databases/$(database)/documents/branches/$(request.resource.data.branch_id)).data.get('branch_manager_id', request.auth.uid) == request.auth.uid &&
+        request.resource.data.branch_name == get(/databases/$(database)/documents/branches/$(request.resource.data.branch_id)).data.get('name', '') &&
+        request.resource.data.branch_name is string && request.resource.data.branch_name.size() > 0 &&
+        request.resource.data.brand_id == get(/databases/$(database)/documents/branches/$(request.resource.data.branch_id)).data.get('brand_id', '') &&
+        request.resource.data.brand_id is string && request.resource.data.brand_id.size() > 0 &&
+        request.resource.data.product_id is string && request.resource.data.product_id.size() > 0 &&
+        exists(/databases/$(database)/documents/products/$(request.resource.data.product_id)) &&
+        get(/databases/$(database)/documents/products/$(request.resource.data.product_id)).data.get('active', false) == true &&
+        get(/databases/$(database)/documents/products/$(request.resource.data.product_id)).data.get('brand_id', '') == request.resource.data.brand_id &&
+        request.resource.data.product_name == get(/databases/$(database)/documents/products/$(request.resource.data.product_id)).data.get('name', '') &&
+        request.resource.data.product_name is string && request.resource.data.product_name.size() > 0 &&
+        request.resource.data.unit_id is string && request.resource.data.unit_id.size() > 0 && request.resource.data.unit_id.size() <= 64 &&
+        request.resource.data.unit_value is string && request.resource.data.unit_value.size() > 0 && request.resource.data.unit_value.size() <= 100 &&
+        request.resource.data.unit_snapshot is map &&
+        request.resource.data.unit_snapshot.get('unit_id', '') == request.resource.data.unit_id &&
+        request.resource.data.unit_snapshot.get('display_value', '') == request.resource.data.unit_value &&
+        get(/databases/$(database)/documents/products/$(request.resource.data.product_id)).data.get('units', []).hasAny([request.resource.data.unit_snapshot]) &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.created_by == request.auth.uid &&
+        request.resource.data.created_by_name == profile().get('name', '') &&
+        request.resource.data.created_by_name is string && request.resource.data.created_by_name.size() > 0 &&
+        request.resource.data.created_at == request.time && request.resource.data.last_updated == request.time;
+      allow update: if operationalUser() && role() == 'collector' &&
+        resource.data.status == 'pending' && request.resource.data.status == 'completed' &&
+        request.resource.data.completed_by == request.auth.uid &&
+        request.resource.data.completed_by_name == profile().get('name', '') &&
+        request.resource.data.completed_by_name is string && request.resource.data.completed_by_name.size() > 0 &&
+        request.resource.data.completed_at == request.time && request.resource.data.last_updated == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'completed_by', 'completed_by_name', 'completed_at', 'last_updated'
+        ]);
+      allow delete: if false;
+    }
+
     match /branch_requests/{requestId} {
       allow get, list: if operationalUser() &&
         (role() == 'collector' || branchRequestOwnBranch(resource.data) ||

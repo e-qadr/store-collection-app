@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:store_collection_app/models/enums.dart';
 import 'package:store_collection_app/screens/account/account_settings_screen.dart';
-import 'package:store_collection_app/screens/branch_requests/branch_requests_dashboard.dart';
+import 'package:store_collection_app/screens/branch_requests/branch_requests_hub.dart';
 import 'package:store_collection_app/screens/cash_expenses/cash_expenses_dashboard.dart';
 import 'package:store_collection_app/screens/dashboards/accountant_branches_screen.dart';
 import 'package:store_collection_app/screens/dashboards/accountant_dashboard.dart';
@@ -401,7 +401,7 @@ class SystemSelectionScreen extends StatelessWidget {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => BranchRequestsDashboard(
+        builder: (_) => BranchRequestsHub(
           role: role,
           branchId: id.isEmpty ? null : id,
           branchName: role == UserRole.collector || role == UserRole.accountant
