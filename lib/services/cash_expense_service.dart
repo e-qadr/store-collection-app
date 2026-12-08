@@ -71,7 +71,8 @@ class CashExpenseService {
     if (amount <= 0) throw Exception('مبلغ المصروف يجب أن يكون أكبر من صفر.');
 
     final actor = await _getCurrentActor();
-    _validateManagerBranch(actor, branchId);
+    final administrationFunded = actor['role'] == UserRole.collector.name;
+    if (!administrationFunded) _validateManagerBranch(actor, branchId);
 
     final doc = _collection.doc();
     Map<String, dynamic>? initialInvoiceAttachment;
@@ -126,8 +127,14 @@ class CashExpenseService {
         CashExpenseFields.currency: currency.trim().isEmpty
             ? 'YER'
             : currency.trim().toUpperCase(),
-        CashExpenseFields.status:
-            CashExpenseStatus.pendingGeneralManagerReview.value,
+        CashExpenseFields.status: administrationFunded
+            ? CashExpenseStatus.pendingAccountingApproval.value
+            : CashExpenseStatus.pendingGeneralManagerReview.value,
+        if (administrationFunded) ...{
+          CashExpenseFields.fundingSource: 'administration',
+          CashExpenseFields.reviewedBy: actor['uid'],
+          CashExpenseFields.reviewedAt: FieldValue.serverTimestamp(),
+        },
         if ((notes ?? '').trim().isNotEmpty)
           CashExpenseFields.managerNotes: notes!.trim(),
         if (initialInvoiceAttachment != null)
@@ -141,7 +148,9 @@ class CashExpenseService {
         CashExpenseFields.history: [
           _historyEntry(
             action: 'request_created',
-            message: 'تم إنشاء طلب صرف نقدي',
+            message: administrationFunded
+                ? 'أنشأ المدير العام سند صرف من أموال الإدارة وأرسله للمحاسب'
+                : 'تم إنشاء طلب صرف نقدي',
             actor: actor,
             note: notes,
             changes: {
@@ -547,7 +556,7 @@ class CashExpenseService {
       removeInvoiceAttachment: removeInvoiceAttachment,
     );
 
-    if (requiredParties.length == 1) {
+    if (requiredParties.length == 1 && requiredParties.contains(party)) {
       await _applyDirectManagerEdit(
         docRef: docRef,
         actor: actor,
@@ -557,7 +566,7 @@ class CashExpenseService {
       );
       final savedRequest = await docRef.get();
       final savedData = savedRequest.data();
-      if (savedData != null) {
+      if (savedData != null && party == 'manager') {
         await _notifySafely(
           () => _dispatchOrLegacyNotification(
             requestId: requestId,
@@ -593,7 +602,8 @@ class CashExpenseService {
           freshStatus == CashExpenseStatus.pendingAccountingApproval;
       if ((!freshRequiredParties.contains(freshParty) &&
               !freshAccountantCorrection) ||
-          freshRequiredParties.length == 1) {
+          (freshRequiredParties.length == 1 &&
+              freshRequiredParties.contains(freshParty))) {
         throw Exception('تغيرت حالة السند؛ أعد فتحه ثم حاول مرة أخرى.');
       }
 
@@ -806,7 +816,9 @@ class CashExpenseService {
   }
 
   List<String> _requiredEditPartiesFor(Map<String, dynamic> data) {
-    final parties = <String>['manager'];
+    final parties = <String>[
+      if (data[CashExpenseFields.fundingSource] != 'administration') 'manager',
+    ];
     if ((data[CashExpenseFields.reviewedBy]?.toString() ?? '').isNotEmpty) {
       parties.add('general_manager');
     }
@@ -932,13 +944,28 @@ class CashExpenseService {
       final fresh = await transaction.get(docRef);
       final data = _dataOrThrow(fresh);
       _validateSelectedBranch(data, branchId);
-      _validateManagerBranch(
-        actor,
-        data[CashExpenseFields.branchId]?.toString() ?? '',
-      );
+      final administrationFunded =
+          data[CashExpenseFields.fundingSource] == 'administration';
+      if (administrationFunded) {
+        _validateRole(
+          actor,
+          UserRole.collector,
+          'هذا الإجراء متاح للمدير العام فقط.',
+        );
+        if (data[CashExpenseFields.createdBy] != actor['uid']) {
+          throw Exception('لا يمكن تعديل السند مباشرة إلا لمنشئه.');
+        }
+      } else {
+        _validateManagerBranch(
+          actor,
+          data[CashExpenseFields.branchId]?.toString() ?? '',
+        );
+      }
       _ensureStatus(
         data,
-        CashExpenseStatus.pendingGeneralManagerReview,
+        administrationFunded
+            ? CashExpenseStatus.pendingAccountingApproval
+            : CashExpenseStatus.pendingGeneralManagerReview,
         'لا يمكن التعديل المباشر بعد بدء المراجعة.',
       );
       if (_requiredEditPartiesFor(data).length != 1) {
@@ -949,8 +976,12 @@ class CashExpenseService {
         CashExpenseFields.lastUpdated: FieldValue.serverTimestamp(),
         CashExpenseFields.history: FieldValue.arrayUnion([
           _historyEntry(
-            action: 'manager_direct_edit_before_review',
-            message: 'عدل مدير الفرع سند الصرف قبل مراجعة المدير العام',
+            action: administrationFunded
+                ? 'collector_direct_edit_before_accounting'
+                : 'manager_direct_edit_before_review',
+            message: administrationFunded
+                ? 'عدل المدير العام سند صرف الإدارة قبل إدخاله محاسبياً'
+                : 'عدل مدير الفرع سند الصرف قبل مراجعة المدير العام',
             actor: actor,
             note: reason,
             changes: _proposalAuditChanges(proposal),

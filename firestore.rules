@@ -2900,10 +2900,24 @@ service cloud.firestore {
     }
 
     function cashExpenseCreateAllowed(data) {
-      return role() == 'manager' &&
+      let managerCreate = role() == 'manager' &&
         profile().get('branchId', '') == data.get('branch_id', '') &&
+        data.get('funding_source', '') != 'administration' &&
+        data.get('reviewed_by', '') == '' &&
+        data.get('approved_by', '') == '' &&
+        data.get('status', '') == 'pendingGeneralManagerReview';
+      let collectorCreate = role() == 'collector' &&
+        data.get('funding_source', '') == 'administration' &&
+        data.get('branch_id', '') is string && data.branch_id.size() > 0 &&
+        exists(/databases/$(database)/documents/branches/$(data.branch_id)) &&
+        data.get('status', '') == 'pendingAccountingApproval' &&
+        data.get('reviewed_by', '') == request.auth.uid &&
+        data.get('reviewed_at', null) == request.time &&
+        data.get('approved_by', '') == '' &&
+        data.get('accounting_reference', '') == '' &&
+        data.get('approved_amount', 0) == data.get('requested_amount', -1);
+      return (managerCreate || collectorCreate) &&
         data.get('created_by', '') == request.auth.uid &&
-        data.get('status', '') == 'pendingGeneralManagerReview' &&
         data.get('created_at', null) == request.time &&
         data.get('last_updated', null) == request.time &&
         data.get('requested_amount', 0) is number &&
@@ -2982,7 +2996,9 @@ service cloud.firestore {
 
     function cashExpenseEditRequiredPartiesMatch(edit) {
       let parties = edit.get('required_parties', []);
-      return parties is list && parties.hasAll(['manager']) &&
+      return parties is list &&
+        ((resource.data.get('funding_source', '') != 'administration') ==
+          parties.hasAny(['manager'])) &&
         parties.hasOnly(['manager', 'general_manager', 'accountant']) &&
         ((resource.data.get('reviewed_by', '') != '') ==
           parties.hasAny(['general_manager'])) &&
@@ -3157,23 +3173,40 @@ service cloud.firestore {
         ]);
     }
 
+    function cashExpenseAdministrationDirectEditAllowed() {
+      return role() == 'collector' &&
+        resource.data.get('funding_source', '') == 'administration' &&
+        resource.data.get('created_by', '') == request.auth.uid &&
+        resource.data.get('status', '') == 'pendingAccountingApproval' &&
+        resource.data.get('approved_by', '') == '' &&
+        request.resource.data.get('status', '') == 'pendingAccountingApproval' &&
+        request.resource.data.get('requested_amount', 0) is number &&
+        request.resource.data.requested_amount > 0 &&
+        request.resource.data.get('approved_amount', 0) == request.resource.data.requested_amount &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'description', 'requested_amount', 'approved_amount',
+          'currency', 'manager_notes', 'invoice_attachment', 'expense_date',
+          'last_updated', 'history'
+        ]);
+    }
+
     function cashExpenseUpdateAllowed() {
       return cashExpenseAuditUpdate() &&
         (cashExpenseGeneralManagerDecisionAllowed() ||
           cashExpenseInvoiceDecisionAllowed() ||
           cashExpenseAccountingDecisionAllowed() ||
           cashExpenseEditRequesterAllowed() || cashExpenseEditDecisionAllowed() ||
-          cashExpenseManagerDirectEditAllowed());
+          cashExpenseManagerDirectEditAllowed() || cashExpenseAdministrationDirectEditAllowed());
     }
 
     function cashExpenseCounterCreateAllowed(branchId, data) {
-      return role() == 'manager' && profile().get('branchId', '') == branchId &&
+      return (role() == 'collector' || (role() == 'manager' && profile().get('branchId', '') == branchId)) &&
         data.get('branch_id', '') == branchId &&
         data.get('next_number', -1) is int && data.next_number >= 2;
     }
 
     function cashExpenseCounterUpdateAllowed(branchId) {
-      return role() == 'manager' && profile().get('branchId', '') == branchId &&
+      return (role() == 'collector' || (role() == 'manager' && profile().get('branchId', '') == branchId)) &&
         request.resource.data.get('branch_id', '') == branchId &&
         request.resource.data.get('branch_code', '') ==
           resource.data.get('branch_code', '') &&

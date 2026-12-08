@@ -629,17 +629,27 @@ class NotificationService {
   }) async {
     final branchId = _string(requestData, 'branch_id');
     final number = _cashExpenseNumber(requestId, requestData);
+    final administrationFunded =
+        requestData['funding_source'] == 'administration';
 
     await _send(
-      recipients: await _usersByRole('collector'),
+      recipients: await _usersByRole(
+        administrationFunded ? 'accountant' : 'collector',
+      ),
       module: cashExpenseRequestsModule,
       entityCollection: cashExpenseRequestsModule,
       entityId: requestId,
       branchId: branchId,
       referenceNumber: number,
-      notificationType: 'cash_expense_created',
-      title: 'سند صرف نقدي جديد',
-      message: 'سند الصرف رقم $number بانتظار مراجعة المدير العام.',
+      notificationType: administrationFunded
+          ? 'cash_expense_general_manager_approved'
+          : 'cash_expense_created',
+      title: administrationFunded
+          ? 'سند صرف إدارة جاهز للمحاسبة'
+          : 'سند صرف نقدي جديد',
+      message: administrationFunded
+          ? 'سند صرف الإدارة رقم $number بانتظار إدخاله محاسبياً للفرع.'
+          : 'سند الصرف رقم $number بانتظار مراجعة المدير العام.',
       extraData: {'cash_expense_request_id': requestId},
     );
   }

@@ -18,8 +18,8 @@ on:
         type: boolean
       release_notes:
         description: 'Arabic release notes shown inside the app'
-        required: true
-        default: 'يتضمن هذا الإصدار تحسينات وإصلاحات مهمة.'
+        required: false
+        default: ''
         type: string
   push:
     tags:
@@ -84,15 +84,26 @@ jobs:
             fi
             version="${release_id%+*}"
             build="${release_id##*+}"
-            notes='يتضمن هذا الإصدار تحسينات وإصلاحات مهمة.'
+            notes=''
           fi
+          if [[ -z "${notes//[[:space:]]/}" ]]; then
+            notes="$(cat assets/release_notes.txt)"
+          fi
+          [[ -n "${notes//[[:space:]]/}" ]]
+          # The installed app and the update manifest use the same description.
+          printf '%s\n' "$notes" > assets/release_notes.txt
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$build" =~ ^[1-9][0-9]*$ ]]
           [[ "$mandatory" == true || "$mandatory" == false ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "mandatory=$mandatory" >> "$GITHUB_OUTPUT"
-          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+          delimiter="$(openssl rand -hex 16)"
+          {
+            echo "notes<<$delimiter"
+            printf '%s\n' "$notes"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore Android signing key
         shell: bash
@@ -133,12 +144,13 @@ jobs:
       - name: Prepare verified release assets
         id: release
         shell: bash
+        env:
+          UPDATE_NOTES: ${{ steps.metadata.outputs.notes }}
         run: |
           set -euo pipefail
           UPDATE_VERSION='${{ steps.metadata.outputs.version }}'
           UPDATE_BUILD='${{ steps.metadata.outputs.build }}'
           UPDATE_MANDATORY='${{ steps.metadata.outputs.mandatory }}'
-          UPDATE_NOTES='${{ steps.metadata.outputs.notes }}'
           apk_source='build/app/outputs/flutter-apk/app-release.apk'
           file_name="store-collection-app-v${UPDATE_VERSION}+${UPDATE_BUILD}.apk"
           mkdir -p dist
@@ -168,8 +180,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
-          name: الإصدار ${{ inputs.version }} (${{ inputs.build_number }})
-          body: ${{ inputs.release_notes }}
+          name: الإصدار ${{ steps.metadata.outputs.version }} (${{ steps.metadata.outputs.build }})
+          body: ${{ steps.metadata.outputs.notes }}
           generate_release_notes: false
           files: dist/${{ steps.release.outputs.file_name }}
 

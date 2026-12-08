@@ -1,6 +1,6 @@
 import {after, before, beforeEach, test} from 'node:test';
 import {assertFails, assertSucceeds, initializeTestEnvironment} from '@firebase/rules-unit-testing';
-import {Timestamp, deleteDoc, doc, setDoc, serverTimestamp, updateDoc} from 'firebase/firestore';
+import {Timestamp, deleteDoc, doc, setDoc, serverTimestamp, updateDoc, writeBatch} from 'firebase/firestore';
 import {readFile} from 'node:fs/promises';
 
 const projectId = 'demo-store-collection-expenses';
@@ -23,8 +23,98 @@ beforeEach(async () => {
     ]) {
       await setDoc(doc(database, 'users', uid), {role, isActive: true, mustChangePassword: false, ...(branchId ? {branchId} : {})});
     }
+    await setDoc(doc(database, 'branches', 'branch-a'), {branch_code: 'AA'});
     await setDoc(doc(database, 'cash_expense_requests', 'expense-1'), expense());
   });
+});
+
+test('general manager creates administration-funded expenses directly for accounting', async () => {
+  const direct = {
+    ...expense(), id: 'admin-expense', created_by: 'collector-a',
+    funding_source: 'administration', status: 'pendingAccountingApproval',
+    reviewed_by: 'collector-a', reviewed_at: serverTimestamp(),
+    created_at: serverTimestamp(), last_updated: serverTimestamp(),
+  };
+  await assertSucceeds(setDoc(doc(db('collector-a'), 'cash_expense_requests', 'admin-expense'), direct));
+  await assertFails(setDoc(doc(db('manager-a'), 'cash_expense_requests', 'forged'), {...direct, created_by: 'manager-a'}));
+  await assertFails(setDoc(doc(db('accountant-a'), 'cash_expense_requests', 'forged'), {...direct, created_by: 'accountant-a'}));
+  await assertFails(setDoc(doc(db('collector-a'), 'cash_expense_requests', 'missing-branch'), {...direct, branch_id: 'missing'}));
+  await assertFails(setDoc(doc(db('collector-a'), 'cash_expense_requests', 'forged-approval'), {...direct, approved_by: 'accountant-a'}));
+  await assertSucceeds(updateDoc(doc(db('accountant-a'), 'cash_expense_requests', 'admin-expense'), {
+    status: 'approvedByAccountant', accounting_reference: 'ACC-1', approved_by: 'accountant-a',
+    approved_at: serverTimestamp(), last_updated: serverTimestamp(), history: history(),
+  }));
+});
+
+test('general manager can create and increment the selected branch counter with the expense', async () => {
+  const database = db('collector-a');
+  const counter = doc(database, 'cash_expense_request_counters', 'branch-a');
+  const create = writeBatch(database);
+  create.set(counter, {branch_id: 'branch-a', branch_code: 'AA', next_number: 2,
+    last_request_number: 'AA0001', last_updated: serverTimestamp()});
+  create.set(doc(database, 'cash_expense_requests', 'admin-counter-test'), {
+    ...expense(), id: 'admin-counter-test', created_by: 'collector-a', funding_source: 'administration',
+    status: 'pendingAccountingApproval', reviewed_by: 'collector-a', reviewed_at: serverTimestamp(),
+    created_at: serverTimestamp(), last_updated: serverTimestamp(),
+  });
+  await assertSucceeds(create.commit());
+  await assertSucceeds(updateDoc(counter, {next_number: 3, last_request_number: 'AA0002', last_updated: serverTimestamp()}));
+  await assertFails(updateDoc(counter, {next_number: 40, last_updated: serverTimestamp()}));
+});
+
+test('administration-funded expenses require only actual participants for edits', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'cash_expense_requests', 'admin-expense'), {
+      ...expense({status: 'pendingAccountingApproval'}), id: 'admin-expense',
+      created_by: 'collector-a', reviewed_by: 'collector-a', funding_source: 'administration',
+    });
+  });
+  const reference = doc(db('collector-a'), 'cash_expense_requests', 'admin-expense');
+  await assertSucceeds(updateDoc(reference, {
+    title: 'Edited by creator', requested_amount: 12, approved_amount: 12,
+    last_updated: serverTimestamp(), history: history(),
+  }));
+  await assertFails(updateDoc(doc(db('manager-a'), 'cash_expense_requests', 'admin-expense'), {
+    title: 'Forbidden manager edit', requested_amount: 12, approved_amount: 12,
+    last_updated: serverTimestamp(), history: history(),
+  }));
+  const proposal = editProposal({amount: 12});
+  await assertSucceeds(updateDoc(doc(db('accountant-a'), 'cash_expense_requests', 'admin-expense'), {
+    status: 'editPendingApprovals', previous_status: 'pendingAccountingApproval',
+    edit_request: editRequest({requiredParties: ['general_manager'], party: 'accountant', proposal}),
+    edit_approvals: {}, last_updated: serverTimestamp(), history: history(),
+  }));
+  await assertSucceeds(updateDoc(reference, {
+    status: 'pendingAccountingApproval', title: proposal.title, description: proposal.description,
+    requested_amount: proposal.requested_amount, approved_amount: proposal.approved_amount,
+    currency: proposal.currency, expense_date: proposal.expense_date, manager_notes: proposal.manager_notes,
+    edit_approvals: {general_manager: approval('collector-a', 'collector')},
+    last_updated: serverTimestamp(), history: history(),
+  }));
+});
+
+test('after accounting, administration expense edits require the general manager and accountant only', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'cash_expense_requests', 'admin-completed'), {
+      ...expense({status: 'approvedByAccountant'}), id: 'admin-completed',
+      created_by: 'collector-a', reviewed_by: 'collector-a', approved_by: 'accountant-a',
+      funding_source: 'administration', accounting_reference: 'ACC-1',
+    });
+  });
+  const proposal = editProposal({amount: 15});
+  await assertSucceeds(updateDoc(doc(db('collector-a'), 'cash_expense_requests', 'admin-completed'), {
+    status: 'editPendingApprovals', previous_status: 'approvedByAccountant',
+    edit_request: editRequest({requiredParties: ['general_manager', 'accountant'], party: 'general_manager', proposal}),
+    edit_approvals: {general_manager: approval('collector-a', 'collector')},
+    last_updated: serverTimestamp(), history: history(),
+  }));
+  await assertSucceeds(updateDoc(doc(db('accountant-a'), 'cash_expense_requests', 'admin-completed'), {
+    status: 'approvedByAccountant', title: proposal.title, description: proposal.description,
+    requested_amount: proposal.requested_amount, approved_amount: proposal.approved_amount,
+    currency: proposal.currency, expense_date: proposal.expense_date, manager_notes: proposal.manager_notes,
+    edit_approvals: {general_manager: approval('collector-a', 'collector'), accountant: approval('accountant-a', 'accountant')},
+    last_updated: serverTimestamp(), history: history(),
+  }));
 });
 
 function db(uid) { return environment.authenticatedContext(uid).firestore(); }

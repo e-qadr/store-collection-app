@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:store_collection_app/services/app_update_service.dart';
 import 'package:store_collection_app/theme/app_theme.dart';
+import 'package:store_collection_app/widgets/release_notes_view.dart';
 
 /// Lets the user inspect the installed version and manually check Android
 /// releases without waiting for the automatic startup check.
@@ -13,6 +15,9 @@ class AppUpdateSettingsCard extends StatefulWidget {
 
 class _AppUpdateSettingsCardState extends State<AppUpdateSettingsCard> {
   final _service = AppUpdateService();
+  final Future<String> _installedNotes = rootBundle.loadString(
+    'assets/release_notes.txt',
+  );
   AppUpdateCheckResult? _result;
   bool _checking = true;
   bool _installing = false;
@@ -65,7 +70,9 @@ class _AppUpdateSettingsCardState extends State<AppUpdateSettingsCard> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('بدأ التنزيل في الخلفية. سيظهر تقدمه في إشعارات الهاتف.'),
+            content: Text(
+              'بدأ التنزيل في الخلفية. سيظهر تقدمه في إشعارات الهاتف.',
+            ),
           ),
         );
       }
@@ -124,6 +131,21 @@ class _AppUpdateSettingsCardState extends State<AppUpdateSettingsCard> {
             ),
             const SizedBox(height: 6),
             Text(status, style: TextStyle(color: statusColor)),
+            const SizedBox(height: 14),
+            FutureBuilder<String>(
+              future: _installedNotes,
+              builder: (context, snapshot) => ReleaseNotesView(
+                title: 'ما الجديد في الإصدار الحالي',
+                notes: snapshot.data ?? '',
+              ),
+            ),
+            if (update != null) ...[
+              const SizedBox(height: 14),
+              ReleaseNotesView(
+                title: 'ما الجديد في الإصدار ${update.version}',
+                notes: update.message,
+              ),
+            ],
             const SizedBox(height: 14),
             Wrap(
               alignment: WrapAlignment.end,

@@ -153,6 +153,14 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        if (request.isAdministrationFunded) ...[
+          const ListTile(
+            leading: Icon(Icons.account_balance_wallet_outlined),
+            title: Text('مصدر الصرف: أموال الإدارة'),
+            subtitle: Text('أُرسل إلى المحاسب لإدخاله في حسابات الفرع.'),
+          ),
+          const SizedBox(height: 12),
+        ],
         _invoiceAttachment(request),
       ],
     );
@@ -921,7 +929,7 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
         if (parties.isNotEmpty) return parties;
       }
     }
-    final parties = <String>['manager'];
+    final parties = <String>[if (!request.isAdministrationFunded) 'manager'];
     if (request.data[CashExpenseFields.reviewedBy]?.toString().isNotEmpty ==
         true) {
       parties.add('general_manager');
@@ -1091,6 +1099,9 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
     final isManager = widget.role == UserRole.manager;
     final isGeneralManager = widget.role == UserRole.collector;
     final isAccountant = widget.role == UserRole.accountant;
+    final isAdministrationCreator =
+        isGeneralManager && request.isAdministrationFunded;
+    final canEditOriginal = isManager || isAdministrationCreator;
     final title = TextEditingController(text: request.title);
     final description = TextEditingController(text: request.description);
     final amount = TextEditingController(
@@ -1114,10 +1125,14 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
       title: 'تعديل سند الصرف',
       children: [
         Text(
-          isManager && _requiredEditParties(request).length == 1
-              ? 'يمكنك تعديل بيانات الطلب مباشرة قبل مراجعة المدير العام.'
+          canEditOriginal && _requiredEditParties(request).length == 1
+              ? (isAdministrationCreator
+                    ? 'يمكنك تعديل السند مباشرة قبل إدخاله محاسبياً.'
+                    : 'يمكنك تعديل بيانات الطلب مباشرة قبل مراجعة المدير العام.')
               : isAccountant
-              ? 'اطلب تصحيحاً محاسبياً عند وجود مشكلة. سيعود السند لمدير الفرع والمدير العام للموافقة ثم يظهر لك مجدداً للاعتماد.'
+              ? (request.isAdministrationFunded
+                    ? 'اطلب تصحيحاً محاسبياً ليوافق عليه المدير العام ثم يعود إليك.'
+                    : 'اطلب تصحيحاً محاسبياً عند وجود مشكلة. سيعود السند لمدير الفرع والمدير العام للموافقة ثم يظهر لك مجدداً للاعتماد.')
               : isGeneralManager
               ? 'حدد المبلغ المعتمد المقترح. لا يطبق التعديل حتى توافق الأطراف التي اعتمدت السند.'
               : 'سيُحفظ التعديل كطلب بانتظار الموافقة.',
@@ -1136,16 +1151,18 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
         ),
         TextField(
           controller: amount,
-          readOnly: !isManager,
+          readOnly: !canEditOriginal,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: [
             FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
           ],
           decoration: InputDecoration(
-            labelText: isManager ? 'المبلغ المطلوب' : 'المبلغ المطلوب (للعرض)',
+            labelText: canEditOriginal
+                ? 'المبلغ المطلوب'
+                : 'المبلغ المطلوب (للعرض)',
           ),
         ),
-        if (!isManager)
+        if (!canEditOriginal)
           TextField(
             controller: approvedAmount,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1189,7 +1206,7 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 OutlinedButton.icon(
-                  onPressed: !isManager
+                  onPressed: !canEditOriginal
                       ? null
                       : () async {
                           try {
@@ -1231,7 +1248,7 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
                     contentPadding: EdgeInsets.zero,
                     activeColor: AppTheme.errorColor,
                     title: const Text('إزالة الملف المرفق'),
-                    onChanged: !isManager
+                    onChanged: !canEditOriginal
                         ? null
                         : (value) => setLocalState(() {
                             removeExistingInvoice = value ?? false;
@@ -1244,9 +1261,13 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
         ),
         TextField(
           controller: notes,
-          readOnly: !isManager,
+          readOnly: !canEditOriginal,
           maxLines: 3,
-          decoration: const InputDecoration(labelText: 'ملاحظات مدير الفرع'),
+          decoration: InputDecoration(
+            labelText: isAdministrationCreator
+                ? 'ملاحظات المدير العام'
+                : 'ملاحظات مدير الفرع',
+          ),
         ),
         TextField(
           controller: reason,
@@ -1264,10 +1285,12 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
           requestId: request.id,
           title: title.text,
           description: description.text,
-          requestedAmount: isManager
+          requestedAmount: canEditOriginal
               ? _parseNumber(amount.text)
               : request.requestedAmount,
-          approvedAmount: isManager
+          approvedAmount: isAdministrationCreator
+              ? _parseNumber(amount.text)
+              : isManager
               ? (request.data[CashExpenseFields.reviewedBy]
                             ?.toString()
                             .isEmpty ??
@@ -1575,9 +1598,13 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
     final editPending =
         request.status == CashExpenseStatus.editPendingApprovals;
     final steps = [
-      const _TimelineStep(
-        title: 'طلب مدير الفرع',
-        subtitle: 'تم إنشاء طلب الصرف النقدي',
+      _TimelineStep(
+        title: request.isAdministrationFunded
+            ? 'سند المدير العام'
+            : 'طلب مدير الفرع',
+        subtitle: request.isAdministrationFunded
+            ? 'صرف من أموال الإدارة للفرع المحدد'
+            : 'تم إنشاء طلب الصرف النقدي',
         icon: Icons.assignment_rounded,
         color: AppTheme.managerColor,
       ),
@@ -1588,18 +1615,20 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
           icon: Icons.edit_note_rounded,
           color: AppTheme.warningColor,
         ),
-      const _TimelineStep(
-        title: 'مراجعة المدير العام',
-        subtitle: 'قبول أو رفض أو تعديل السند',
-        icon: Icons.fact_check_rounded,
-        color: AppTheme.collectorColor,
-      ),
-      const _TimelineStep(
-        title: 'فاتورة المصروف',
-        subtitle: 'إرفاق الفاتورة واعتمادها من مدير الفرع',
-        icon: Icons.upload_file_rounded,
-        color: AppTheme.managerColor,
-      ),
+      if (!request.isAdministrationFunded) ...[
+        const _TimelineStep(
+          title: 'مراجعة المدير العام',
+          subtitle: 'قبول أو رفض أو تعديل السند',
+          icon: Icons.fact_check_rounded,
+          color: AppTheme.collectorColor,
+        ),
+        const _TimelineStep(
+          title: 'فاتورة المصروف',
+          subtitle: 'إرفاق الفاتورة واعتمادها من مدير الفرع',
+          icon: Icons.upload_file_rounded,
+          color: AppTheme.managerColor,
+        ),
+      ],
       const _TimelineStep(
         title: 'الاعتماد المحاسبي',
         subtitle: 'إدخال المصروف في النظام المحاسبي وإقفاله',
@@ -1608,6 +1637,8 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
       ),
     ];
     final current = editPending
+        ? 1
+        : request.isAdministrationFunded
         ? 1
         : switch (request.status) {
             CashExpenseStatus.pendingGeneralManagerReview => 0,
@@ -1785,7 +1816,9 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
     if (request.managerNotes.isNotEmpty) {
       notes.add(
         _noteRow(
-          'ملاحظات مدير الفرع',
+          request.isAdministrationFunded
+              ? 'ملاحظات المدير العام'
+              : 'ملاحظات مدير الفرع',
           request.managerNotes,
           Icons.business_center_rounded,
         ),

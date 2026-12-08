@@ -9,11 +9,13 @@ import 'package:store_collection_app/widgets/invoice_attachment_source_picker.da
 class NewCashExpenseRequestScreen extends StatefulWidget {
   final String branchId;
   final String branchName;
+  final bool administrationFunded;
 
   const NewCashExpenseRequestScreen({
     super.key,
     required this.branchId,
     required this.branchName,
+    this.administrationFunded = false,
   });
 
   @override
@@ -65,7 +67,11 @@ class _NewCashExpenseRequestScreenState
         invoiceFileName: _invoiceFile?.name,
       );
       if (!mounted) return;
-      _showSnack('تم إنشاء طلب الصرف النقدي');
+      _showSnack(
+        widget.administrationFunded
+            ? 'تم إرسال سند صرف الإدارة إلى المحاسب'
+            : 'تم إنشاء طلب الصرف النقدي',
+      );
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
@@ -101,7 +107,13 @@ class _NewCashExpenseRequestScreenState
                     ),
                   )
                 : const Icon(Icons.send_rounded),
-            label: Text(_isSaving ? 'جارٍ إرسال السند...' : 'إرسال للمراجعة'),
+            label: Text(
+              _isSaving
+                  ? 'جارٍ إرسال السند...'
+                  : widget.administrationFunded
+                  ? 'إرسال للمحاسب'
+                  : 'إرسال للمراجعة',
+            ),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.managerColor,
             ),
@@ -165,7 +177,11 @@ class _NewCashExpenseRequestScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _requiredLabel('المبلغ المطلوب'),
+                    _requiredLabel(
+                      widget.administrationFunded
+                          ? 'مبلغ المصروف'
+                          : 'المبلغ المطلوب',
+                    ),
                     const SizedBox(height: 7),
                     Row(
                       children: [
@@ -231,7 +247,11 @@ class _NewCashExpenseRequestScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _fieldLabel('ملاحظات مدير الفرع'),
+                    _fieldLabel(
+                      widget.administrationFunded
+                          ? 'ملاحظات المدير العام'
+                          : 'ملاحظات مدير الفرع',
+                    ),
                     const SizedBox(height: 7),
                     TextField(
                       controller: _notesController,
@@ -247,10 +267,15 @@ class _NewCashExpenseRequestScreenState
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'بعد الإرسال سيصل السند إلى المدير العام للمراجعة.',
+              Text(
+                widget.administrationFunded
+                    ? 'السند من أموال الإدارة وسيصل مباشرة إلى المحاسب لإدخاله في حسابات الفرع.'
+                    : 'بعد الإرسال سيصل السند إلى المدير العام للمراجعة.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppTheme.textSecondary, height: 1.45),
+                style: const TextStyle(
+                  color: AppTheme.textSecondary,
+                  height: 1.45,
+                ),
               ),
             ],
           ),
@@ -309,11 +334,11 @@ class _NewCashExpenseRequestScreenState
         ),
         borderRadius: BorderRadius.circular(20),
       ),
-      child: const Row(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.edit_note_rounded, color: Colors.white, size: 30),
-          SizedBox(width: 12),
+          const Icon(Icons.edit_note_rounded, color: Colors.white, size: 30),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -328,8 +353,10 @@ class _NewCashExpenseRequestScreenState
                 ),
                 SizedBox(height: 5),
                 Text(
-                  'أدخل المصروف والمبلغ، ثم أرسله للمراجعة والاعتماد.',
-                  style: TextStyle(color: Colors.white70, height: 1.45),
+                  widget.administrationFunded
+                      ? 'سند من أموال الإدارة يرسل مباشرة إلى المحاسب.'
+                      : 'أدخل المصروف والمبلغ، ثم أرسله للمراجعة والاعتماد.',
+                  style: const TextStyle(color: Colors.white70, height: 1.45),
                 ),
               ],
             ),

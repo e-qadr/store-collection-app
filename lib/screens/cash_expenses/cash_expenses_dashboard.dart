@@ -39,7 +39,8 @@ class _CashExpensesDashboardState extends State<CashExpensesDashboard> {
       widget.branchId != null && widget.branchId!.trim().isNotEmpty;
 
   bool get _canCreate =>
-      widget.role == UserRole.manager && widget.branchId?.isNotEmpty == true;
+      (widget.role == UserRole.manager || widget.role == UserRole.collector) &&
+      widget.branchId?.isNotEmpty == true;
 
   Color get _roleColor => _roleColorFor(widget.role);
 
@@ -333,11 +334,11 @@ class _CashExpensesDashboardState extends State<CashExpensesDashboard> {
                   ),
                 ),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'إضافة سند صرف جديد',
                         style: TextStyle(
                           color: Colors.white,
@@ -345,10 +346,15 @@ class _CashExpensesDashboardState extends State<CashExpensesDashboard> {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      SizedBox(height: 4),
+                      const SizedBox(height: 4),
                       Text(
-                        'أدخل المصروف ثم أرسله للمراجعة.',
-                        style: TextStyle(color: Colors.white70, height: 1.4),
+                        widget.role == UserRole.collector
+                            ? 'صرف من أموال الإدارة وإرساله مباشرة للمحاسب.'
+                            : 'أدخل المصروف ثم أرسله للمراجعة.',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          height: 1.4,
+                        ),
                       ),
                     ],
                   ),
@@ -427,17 +433,25 @@ class _CashExpensesDashboardState extends State<CashExpensesDashboard> {
   );
 
   bool _needsAttention(CashExpenseRead request) {
+    if (request.status == CashExpenseStatus.editPendingApprovals) {
+      final party = switch (widget.role) {
+        UserRole.manager => 'manager',
+        UserRole.collector => 'general_manager',
+        UserRole.accountant => 'accountant',
+        UserRole.admin => null,
+      };
+      final parties = request.editRequest['required_parties'];
+      return party != null &&
+          (parties is! List || parties.contains(party)) &&
+          !request.editApprovals.containsKey(party);
+    }
     switch (widget.role) {
       case UserRole.manager:
-        return request.status == CashExpenseStatus.pendingInvoiceAttachment ||
-            request.status == CashExpenseStatus.editPendingApprovals;
+        return request.status == CashExpenseStatus.pendingInvoiceAttachment;
       case UserRole.collector:
-        return request.status ==
-                CashExpenseStatus.pendingGeneralManagerReview ||
-            request.status == CashExpenseStatus.editPendingApprovals;
+        return request.status == CashExpenseStatus.pendingGeneralManagerReview;
       case UserRole.accountant:
-        return request.status == CashExpenseStatus.pendingAccountingApproval ||
-            request.status == CashExpenseStatus.editPendingApprovals;
+        return request.status == CashExpenseStatus.pendingAccountingApproval;
       case UserRole.admin:
         return false;
     }
@@ -664,6 +678,7 @@ class _CashExpensesDashboardState extends State<CashExpensesDashboard> {
         builder: (_) => NewCashExpenseRequestScreen(
           branchId: branchId,
           branchName: widget.branchName,
+          administrationFunded: widget.role == UserRole.collector,
         ),
       ),
     );

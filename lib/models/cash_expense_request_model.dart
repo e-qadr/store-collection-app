@@ -74,6 +74,7 @@ class CashExpenseFields {
   static const approvedAmount = 'approved_amount';
   static const currency = 'currency';
   static const status = 'status';
+  static const fundingSource = 'funding_source';
   static const managerNotes = 'manager_notes';
   static const generalManagerNotes = 'general_manager_notes';
   static const rejectionReason = 'rejection_reason';
@@ -117,6 +118,9 @@ class CashExpenseRead {
       data[CashExpenseFields.description]?.toString() ?? '';
 
   String get currency => data[CashExpenseFields.currency]?.toString() ?? 'YER';
+
+  bool get isAdministrationFunded =>
+      data[CashExpenseFields.fundingSource] == 'administration';
 
   String get managerNotes =>
       data[CashExpenseFields.managerNotes]?.toString() ?? '';

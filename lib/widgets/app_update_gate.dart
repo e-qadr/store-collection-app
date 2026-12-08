@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:store_collection_app/services/app_update_service.dart';
 import 'package:store_collection_app/theme/app_theme.dart';
+import 'package:store_collection_app/widgets/release_notes_view.dart';
 
 /// Shows optional releases as a dialog and mandatory releases as a blocking
 /// screen. The child is still shown while a non-blocking check is in progress.
@@ -47,10 +48,9 @@ class _AppUpdateGateState extends State<AppUpdateGate> {
       if (!mounted) return;
       setState(() {
         _mandatoryUpdate = update;
-        _downloadState = existingState.belongsTo(update)
-            ? existingState
-            : null;
-        _downloading = existingState.belongsTo(update) &&
+        _downloadState = existingState.belongsTo(update) ? existingState : null;
+        _downloading =
+            existingState.belongsTo(update) &&
             existingState.status != AppUpdateDownloadStatus.idle &&
             existingState.status != AppUpdateDownloadStatus.readyToInstall;
       });
@@ -77,7 +77,17 @@ class _AppUpdateGateState extends State<AppUpdateGate> {
             size: 36,
           ),
           title: Text(update.title),
-          content: Text('${update.message}\n\nالإصدار ${update.version}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('الإصدار ${update.version}'),
+                const SizedBox(height: 12),
+                ReleaseNotesView(notes: update.message),
+              ],
+            ),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
@@ -115,7 +125,9 @@ class _AppUpdateGateState extends State<AppUpdateGate> {
       if (!mandatory && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('بدأ التنزيل في الخلفية وسيستمر حتى عند إغلاق التطبيق.'),
+            content: Text(
+              'بدأ التنزيل في الخلفية وسيستمر حتى عند إغلاق التطبيق.',
+            ),
           ),
         );
       }
@@ -123,8 +135,7 @@ class _AppUpdateGateState extends State<AppUpdateGate> {
       if (!mounted) return;
       setState(() {
         _downloading = false;
-        _error =
-            'تعذر بدء تنزيل التحديث: $error';
+        _error = 'تعذر بدء تنزيل التحديث: $error';
       });
       if (!mandatory && mounted) {
         ScaffoldMessenger.of(
@@ -136,25 +147,30 @@ class _AppUpdateGateState extends State<AppUpdateGate> {
 
   void _watchDownload(AppUpdateInfo update) {
     _downloadSubscription?.cancel();
-    _downloadSubscription = _updateService.watchDownloadState(update).listen(
-      (state) {
-        if (!mounted || !state.belongsTo(update)) return;
-        setState(() {
-          _downloadState = state;
-          _downloading = state.status != AppUpdateDownloadStatus.readyToInstall &&
-              state.status != AppUpdateDownloadStatus.idle;
-          _error = state.status == AppUpdateDownloadStatus.retrying
-              ? state.error
-              : null;
-        });
-        if (state.status == AppUpdateDownloadStatus.readyToInstall) {
-          _openInstaller(update, mandatory: update.mandatory);
-        }
-      },
-      onError: (Object error) {
-        if (mounted) setState(() => _error = 'تعذر متابعة حالة التحديث: $error');
-      },
-    );
+    _downloadSubscription = _updateService
+        .watchDownloadState(update)
+        .listen(
+          (state) {
+            if (!mounted || !state.belongsTo(update)) return;
+            setState(() {
+              _downloadState = state;
+              _downloading =
+                  state.status != AppUpdateDownloadStatus.readyToInstall &&
+                  state.status != AppUpdateDownloadStatus.idle;
+              _error = state.status == AppUpdateDownloadStatus.retrying
+                  ? state.error
+                  : null;
+            });
+            if (state.status == AppUpdateDownloadStatus.readyToInstall) {
+              _openInstaller(update, mandatory: update.mandatory);
+            }
+          },
+          onError: (Object error) {
+            if (mounted) {
+              setState(() => _error = 'تعذر متابعة حالة التحديث: $error');
+            }
+          },
+        );
   }
 
   Future<void> _openInstaller(
@@ -207,6 +223,7 @@ class _AppUpdateGateState extends State<AppUpdateGate> {
     );
   }
 }
+
 class _MandatoryUpdateScreen extends StatelessWidget {
   const _MandatoryUpdateScreen({
     required this.update,
@@ -229,7 +246,8 @@ class _MandatoryUpdateScreen extends StatelessWidget {
     final state = downloadState;
     final fraction = state?.fraction;
     final progressText = state?.progressLabel ?? 'جارٍ تجهيز تنزيل التحديث…';
-    final readyToInstall = state?.status == AppUpdateDownloadStatus.readyToInstall;
+    final readyToInstall =
+        state?.status == AppUpdateDownloadStatus.readyToInstall;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -259,7 +277,7 @@ class _MandatoryUpdateScreen extends StatelessWidget {
                           style: Theme.of(context).textTheme.headlineSmall,
                         ),
                         const SizedBox(height: 12),
-                        Text(update.message, textAlign: TextAlign.center),
+                        ReleaseNotesView(notes: update.message),
                         const SizedBox(height: 8),
                         Text('الإصدار المطلوب: ${update.version}'),
                         const SizedBox(height: 24),
