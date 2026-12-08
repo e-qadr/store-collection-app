@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const {isDeepStrictEqual} = require("node:util");
 const express = require("express");
 const {buildNotificationDocument, closeOpenTasks} = require("./notification-task-policy");
 
@@ -2156,7 +2157,8 @@ function assertCatalogKeyAvailable(snapshot, productId) {
 }
 
 function sameCanonicalJson(left, right) {
-  return JSON.stringify(left || {}) === JSON.stringify(right || {});
+  // Firestore and client SDKs may return the same map in a different key order.
+  return isDeepStrictEqual(left || {}, right || {});
 }
 
 async function createCatalogProduct({firestore, actorUid, payload, idempotencyKey, timestamp, randomUUID}) {
