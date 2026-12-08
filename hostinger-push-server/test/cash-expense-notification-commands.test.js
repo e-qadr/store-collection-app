@@ -67,6 +67,24 @@ test("cash-expense dispatch refuses a user who did not create the expense", asyn
   assert.equal(firestore.documents("notifications").length, 0);
 });
 
+test("administration-funded expense creates an accountant task", async () => {
+  const data = seed();
+  Object.assign(data.cash_expense_requests.expense, {
+    created_by: "collector", reviewed_by: "collector", funding_source: "administration",
+    status: "pendingAccountingApproval",
+  });
+  const firestore = new FakeFirestore(data);
+  await withServer(firestore, async (baseUrl) => {
+    assert.equal((await post(baseUrl, "collector")).status, 201);
+    assert.equal((await post(baseUrl, "manager")).status, 403);
+  });
+  const notifications = firestore.documents("notifications");
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].recipient_id, "accountant");
+  assert.equal(notifications[0].notification_type, "cash_expense_general_manager_approved");
+  assert.equal(notifications[0].requires_action, true);
+});
+
 test("manager edit before review remains an activity for the actual reviewer", async () => {
   const firestore = new FakeFirestore(seed());
   await withServer(firestore, async (baseUrl) => {

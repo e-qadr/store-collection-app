@@ -47,6 +47,10 @@ function definition(event, request, actorId, actor) {
   if (!active(actor)) throw fail("forbidden", 403, "لا تملك صلاحية إرسال هذا الإشعار.");
   switch (event) {
     case "created":
+      if (actor.role === "collector" && actorOwns("created_by") && actorOwns("reviewed_by") &&
+          request.funding_source === "administration" && status === "pendingAccountingApproval") {
+        return {type: "cash_expense_general_manager_approved", title: "سند صرف إدارة جاهز للمحاسبة", message: `سند صرف الإدارة رقم ${number} بانتظار إدخاله محاسبياً للفرع.`, recipientRole: "accountant"};
+      }
       if (!(actor.role === "manager" && actorOwns("created_by") && status === "pendingGeneralManagerReview")) throw fail("forbidden", 403, "لا تملك صلاحية إرسال هذا الإشعار.");
       return {type: "cash_expense_created", title: "سند صرف نقدي جديد", message: `سند الصرف رقم ${number} بانتظار مراجعة المدير العام.`, recipientRole: "collector"};
     case "manager_updated_before_review":
