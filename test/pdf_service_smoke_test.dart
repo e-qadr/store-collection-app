@@ -87,4 +87,22 @@ void main() {
 
     expect(bytes.length, greaterThan(800));
   });
+
+  test('ينشئ سند صرف الإدارة للمقاسين', () async {
+    for (final format in [PdfPrintFormat.a4, PdfPrintFormat.receipt80mm]) {
+      final bytes = await PdfService.buildCashExpenseRequest(
+        format: format,
+        branchName: 'الفرع',
+        data: {
+          'request_number': 'ET0001',
+          'title': 'مصروف الإدارة',
+          'funding_source': 'administration',
+          'requested_amount': 100,
+          'approved_amount': 100,
+          'status': 'pendingAccountingApproval',
+        },
+      );
+      expect(bytes.length, greaterThan(800));
+    }
+  });
 }

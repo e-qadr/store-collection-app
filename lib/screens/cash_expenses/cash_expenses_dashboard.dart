@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:store_collection_app/widgets/administration_expense_badge.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:store_collection_app/models/cash_expense_request_model.dart';
 import 'package:store_collection_app/models/enums.dart';
@@ -545,6 +546,13 @@ class _CashExpensesDashboardState extends State<CashExpensesDashboard> {
                         _statusChip(request.status),
                       ],
                     ),
+                    if (request.isAdministrationFunded) ...[
+                      const SizedBox(height: 12),
+                      const Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: AdministrationExpenseBadge(compact: true),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     Row(
                       children: [

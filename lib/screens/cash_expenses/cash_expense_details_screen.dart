@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:store_collection_app/widgets/administration_expense_badge.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:store_collection_app/models/cash_expense_request_model.dart';
@@ -153,14 +154,6 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        if (request.isAdministrationFunded) ...[
-          const ListTile(
-            leading: Icon(Icons.account_balance_wallet_outlined),
-            title: Text('مصدر الصرف: أموال الإدارة'),
-            subtitle: Text('أُرسل إلى المحاسب لإدخاله في حسابات الفرع.'),
-          ),
-          const SizedBox(height: 12),
-        ],
         _invoiceAttachment(request),
       ],
     );
@@ -236,6 +229,10 @@ class _CashExpenseDetailsScreenState extends State<CashExpenseDetailsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (request.isAdministrationFunded) ...[
+                  const AdministrationExpenseBadge(),
+                  const SizedBox(height: 12),
+                ],
                 Text(
                   request.title.isEmpty ? '-' : request.title,
                   style: const TextStyle(

@@ -575,6 +575,7 @@ class PdfService {
     final attachment = data['invoice_attachment'];
     final invoice = attachment is Map ? attachment : const {};
     final invoiceName = invoice['name']?.toString() ?? '';
+    final administrationFunded = data['funding_source'] == 'administration';
 
     if (format == PdfPrintFormat.receipt80mm) {
       return _buildReceipt(
@@ -583,6 +584,7 @@ class PdfService {
         branchName: branchName,
         details: [
           ['العنوان', data['title']?.toString() ?? '-'],
+          if (administrationFunded) ['مصدر الصرف', 'أموال الإدارة'],
           ['الحالة', _cashExpenseStatus(data['status'])],
           ['التاريخ', _date(data['created_at'], withTime: true)],
           ['المرفق', invoiceName.isEmpty ? 'بدون ملف' : invoiceName],
@@ -618,6 +620,7 @@ class PdfService {
           _detailsGrid([
             ['رقم السند', requestNumber],
             ['الفرع', branchName],
+            if (administrationFunded) ['مصدر الصرف', 'أموال الإدارة'],
             ['تاريخ الطلب', _date(data['created_at'], withTime: true)],
             ['عنوان المصروف', data['title']?.toString() ?? '-'],
             ['حالة السند', _cashExpenseStatus(data['status'])],
